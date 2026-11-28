@@ -1,0 +1,47 @@
+CONCILIA AI - CRACHÁ E CORDÃO PARA IMPRESSÃO
+=============================================
+
+ARQUIVOS PARA A GRÁFICA
+- Concilia AI - Cracha e cordao_impressao_texto-em-curvas.pdf ... tudo num arquivo só:
+  página 1 frente, página 2 verso, página 3 fita do cordão
+Os mesmos arquivos, separados:
+- cracha-frente_impressao_texto-em-curvas.pdf ... frente do crachá
+- cracha-verso_impressao_texto-em-curvas.pdf .... verso do crachá
+- fita-cordao_impressao_texto-em-curvas.pdf ..... arte da fita do cordão
+
+Os PDFs são vetor, sem nenhuma imagem: o texto já está convertido em curvas
+(não precisa da fonte) e o QR code também é vetor.
+
+CRACHÁ
+- Formato cartão PVC padrão (CR80), vertical: 54 x 85,6 mm (tamanho final).
+- O PDF tem 60 x 91,6 mm: são 3 mm de sangria em cada lado. Cortar 3 mm em volta.
+- Cantos arredondados no padrão do cartão (raio de cerca de 3 mm).
+- Furo oblongo para o jacaré/presilha no topo, centralizado: cerca de 13 x 3 mm,
+  a 3,4 mm da borda de cima. O furo NÃO está desenhado no PDF; ele é feito pela gráfica.
+- Impressão frente e verso, 4x4 cores.
+
+FITA DO CORDÃO
+- Largura de 20 mm. O PDF tem 26 mm de altura (3 mm de sangria em cima e embaixo)
+  e 406 mm de comprimento, com 7 repetições do módulo símbolo + nome.
+- O módulo pode se repetir ao longo de toda a fita, no mesmo espaçamento.
+- Fundo azul Noite, símbolo e nome em branco, ponto do nome em azul Confere.
+
+CORES
+Nome      HEX       RGB             CMYK de referência*
+Noite     #0F1E3D   15 / 30 / 61    C75 M51 Y0 K76
+Confere   #2F6BFF   47 / 107 / 255  C82 M58 Y0 K0
+Tinta     #1D47B8   29 / 71 / 184   C84 M61 Y0 K28
+Névoa     #E9EFFD   233/239/253     C8 M6 Y0 K1
+Branco    #FFFFFF   255/255/255     C0 M0 Y0 K0
+
+* O CMYK é só uma conversão de referência. O azul Confere é bem vivo e pode
+  ficar mais apagado na impressão: pedimos prova de cor antes de rodar.
+
+PERSONALIZAR (NOME, CARGO E FOTO)
+Os PDFs estão com "Nome Sobrenome", "Cargo · Área" e um espaço de foto de exemplo.
+Para gerar o crachá de cada pessoa, edite marca/fonte/cracha.html (bloco "FRENTE":
+troque o texto e o desenho da foto por <img src="...">) e rode:
+
+    py marca/fonte/gerar_cracha.py
+
+O script gera de novo os PDFs e os PNGs desta pasta.

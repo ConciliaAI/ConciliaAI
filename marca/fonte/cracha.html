@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Concilia AI · Crachá</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;500;600&display=swap">
+<style>
+  /* Crachá vertical no formato cartão (CR80): 54 x 85,6 mm. Escala: 10 px = 1 mm.
+     Fita: 20 mm de largura. Para trocar nome, cargo e foto, edite o bloco "frente". */
+  :root{
+    --noite:#0F1E3D; --confere:#2F6BFF; --tinta:#1D47B8; --nevoa:#E9EFFD; --papel:#F7F8FA;
+    --titulo:"Plus Jakarta Sans",system-ui,sans-serif; --texto:Inter,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:#E3E7EF;font-family:var(--texto);color:var(--noite);padding:60px;display:flex;flex-wrap:wrap;gap:60px;align-items:flex-start}
+  .card{position:relative;width:540px;height:856px;border-radius:36px;overflow:hidden;flex:none;box-shadow:0 30px 60px -30px rgba(15,30,61,.45)}
+  /* O fundo já sai com 3 mm de sangria em volta (30 px); na tela o cartão corta essa sobra */
+  .card>svg.bg{position:absolute;left:-30px;top:-30px}
+  .furo{position:absolute;left:205px;top:34px;width:130px;height:30px;border-radius:15px;background:#E3E7EF;box-shadow:inset 0 2px 3px rgba(15,30,61,.25);z-index:5}
+
+  /* Frente */
+  .faixa{position:absolute;left:0;top:0;width:150px;height:530px;background:var(--confere);display:flex;align-items:center;justify-content:center}
+  .faixa b{transform:rotate(-90deg);white-space:nowrap;font:700 70px var(--titulo);letter-spacing:-2.5px;color:#fff}
+  .faixa b span{color:var(--noite)}
+  .foto{position:absolute;left:190px;top:100px;width:310px;height:350px;border-radius:26px;border:6px solid #fff;background:#D4DEF8;overflow:hidden;box-shadow:0 14px 30px -18px rgba(15,30,61,.5)}
+  .foto img{width:100%;height:100%;object-fit:cover}
+  .foto .vazio{position:absolute;inset:0}
+  .foto small{position:absolute;left:0;right:0;bottom:18px;text-align:center;font:600 15px var(--texto);letter-spacing:2px;color:#7F93C9}
+  .nome{position:absolute;left:44px;right:44px;top:575px;color:#fff}
+  .nome h1{margin:0;font:800 46px/1.05 var(--titulo);letter-spacing:-.035em}
+  .nome p{margin:10px 0 0;font:500 23px var(--texto);color:#C8D0E0}
+  .qr{position:absolute;left:44px;top:680px;width:136px;height:136px;background:#fff;border-radius:16px;padding:10px}
+  .qr img{width:100%;height:100%;display:block}
+  .qr-txt{position:absolute;left:204px;top:722px;font:400 18px/1.35 var(--texto);color:var(--nevoa)}
+  .qr-txt strong{display:block;font:700 22px var(--titulo);color:#fff;letter-spacing:-.02em}
+  .lateral{position:absolute;right:-30px;top:690px;transform:rotate(-90deg);font:600 13px var(--texto);letter-spacing:3px;color:#717C93}
+
+  /* Verso */
+  .verso-centro{position:absolute;left:0;right:0;top:250px;display:flex;flex-direction:column;align-items:center;gap:34px}
+  .verso-centro b{font:700 60px var(--titulo);letter-spacing:-2px;color:#fff}
+  .verso-centro b span{color:var(--confere)}
+  .devolva{position:absolute;left:60px;right:60px;bottom:52px;text-align:center;font:400 15px/1.45 var(--texto);color:#929BB0}
+
+  /* Fita */
+  .fita{width:1500px;height:200px;background:var(--noite);border-radius:6px;display:flex;align-items:center;gap:90px;padding-left:60px;overflow:hidden;flex:none}
+  .fita .rep{display:flex;align-items:center;gap:22px;flex:none}
+  .fita b{font:700 64px var(--titulo);letter-spacing:-2px;color:#fff}
+  .fita b span{color:var(--confere)}
+  .legenda{width:100%;font:500 15px var(--texto);color:#44506A;margin:-40px 0 0}
+
+  body.so{padding:0;background:transparent;display:block}
+  body.so .card{border-radius:0;box-shadow:none}
+  body.so .fita{border-radius:0}
+  body.so .legenda{display:none}
+
+  /* Arquivo para gráfica (?print=frente|verso|fita): tamanho real em mm, 3 mm de sangria, sem furo nem cantos */
+  body.print{padding:0;background:var(--noite);display:block;zoom:.3779528;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body.print .card{margin:30px;overflow:visible;border-radius:0;box-shadow:none}
+  body.print .furo{display:none}
+  body.print .foto{box-shadow:none}
+  body.print .faixa{left:-30px;top:-30px;width:180px;height:560px;padding:30px 0 0 30px}
+  html.print{background:var(--noite)}
+  body.print .fita{width:4070px;height:270px;border-radius:0;padding:0 40px 10px 30px;gap:0;justify-content:space-around}
+</style>
+</head>
+<body>
+
+<!-- Símbolo reaproveitado -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="simbolo-claro" viewBox="0 0 56 56"><rect width="56" height="56" rx="14" fill="#FFFFFF"/><rect x="13" y="11" width="22" height="28" rx="3" fill="#CBDAFF"/><rect x="19" y="16" width="22" height="28" rx="3" fill="#0F1E3D"/><path d="M24 30l4 4 8-9" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <!-- Padrão do verso: as duas folhas e o check, alternados. Cores sólidas (sem transparência) para imprimir igual à tela -->
+    <g id="ladrilho" fill="none" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="26" y="20" width="34" height="44" rx="6" fill="#102043" stroke="none"/>
+      <rect x="14" y="10" width="34" height="44" rx="6" stroke="#11234B"/>
+      <path d="M96 104l12 12 24-27" stroke="#11234B"/>
+      <path d="M22 108l12 12 24-27" stroke="#162443"/>
+      <rect x="90" y="16" width="34" height="44" rx="6" stroke="#162443"/>
+    </g>
+  </defs>
+</svg>
+
+<!-- FRENTE -->
+<div class="card" id="frente">
+  <svg class="bg" width="600" height="916" viewBox="-30 -30 600 916">
+    <rect x="-30" y="-30" width="600" height="916" fill="#E9EFFD"/>
+    <polygon points="-30,533.33 570,466.67 570,886 -30,886" fill="#0F1E3D"/>
+    <polygon points="320.92,886 570,629.05 570,886" fill="#1D47B8"/>
+    <polygon points="420.97,886 570,732 570,886" fill="#2F6BFF"/>
+  </svg>
+  <div class="furo"></div>
+  <div class="faixa"><b>concilia<span>.</span>ai</b></div>
+  <div class="foto">
+    <!-- Troque por <img src="foto.jpg" alt=""> -->
+    <svg class="vazio" viewBox="0 0 310 350" preserveAspectRatio="xMidYMax slice"><circle cx="155" cy="140" r="62" fill="#B3C4EE"/><path d="M40 350c0-70 52-118 115-118s115 48 115 118z" fill="#B3C4EE"/></svg>
+    <small>FOTO</small>
+  </div>
+  <div class="nome">
+    <h1>Nome Sobrenome</h1>
+    <p>Cargo · Área</p>
+  </div>
+  <div class="qr"><img src="../cracha/qr-plataforma.svg" alt=""></div>
+  <div class="qr-txt">Aponte a câmera e<strong>conheça a plataforma</strong></div>
+  <div class="lateral">CONCILIA.AI</div>
+</div>
+
+<!-- VERSO -->
+<div class="card" id="verso">
+  <svg class="bg" width="600" height="916" viewBox="-30 -30 600 916">
+    <rect x="-30" y="-30" width="600" height="916" fill="#0F1E3D"/>
+    <clipPath id="corte-verso"><rect x="-30" y="-30" width="600" height="916"/></clipPath>
+    <g clip-path="url(#corte-verso)"><g id="padrao" transform="rotate(-12)"></g></g>
+  </svg>
+  <div class="furo"></div>
+  <div class="verso-centro">
+    <svg width="210" height="210"><use href="#simbolo-claro"/></svg>
+    <b>concilia<span>.</span>ai</b>
+  </div>
+  <div class="devolva">Achou este crachá? Por favor, entregue a alguém da equipe Concilia AI.</div>
+</div>
+
+<!-- FITA (cordão) -->
+<div class="fita" id="fita">
+  <div class="rep"><svg width="110" height="110"><use href="#simbolo-claro"/></svg><b>concilia<span>.</span>ai</b></div>
+  <div class="rep"><svg width="110" height="110"><use href="#simbolo-claro"/></svg><b>concilia<span>.</span>ai</b></div>
+  <div class="rep"><svg width="110" height="110"><use href="#simbolo-claro"/></svg><b>concilia<span>.</span>ai</b></div>
+</div>
+<p class="legenda">Fita do cordão, 20 mm de largura, azul Noite. O módulo símbolo + nome se repete ao longo da fita.</p>
+
+<script>
+  const padrao = document.getElementById('padrao');
+  for (let i = -3; i <= 6; i++) for (let j = -2; j <= 8; j++)
+    padrao.insertAdjacentHTML('beforeend', `<use href="#ladrilho" x="${i*150}" y="${j*150}"/>`);
+  const q = new URLSearchParams(location.search);
+  const print = q.get('print');
+  const face = q.get('face') || print;
+  if (print) {
+    document.documentElement.classList.add('print');
+    document.body.classList.add('print');
+    const fita = document.getElementById('fita');
+    for (let i = 0; i < 4; i++) fita.append(fita.querySelector('.rep').cloneNode(true));
+    const tam = print === 'fita' ? '407mm 27mm' : '61mm 93mm'; // 1 mm de folga; o script corta no tamanho exato
+    document.head.insertAdjacentHTML('beforeend', `<style>@page{size:${tam};margin:0}</style>`);
+  }
+  if (face) {
+    if (!print) document.body.classList.add('so');
+    for (const id of ['frente','verso','fita']) if (id !== face) document.getElementById(id).remove();
+    document.querySelector('.legenda').remove();
+  }
+</script>
+</body>
+</html>

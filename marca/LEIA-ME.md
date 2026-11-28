@@ -8,8 +8,9 @@ Tudo o que é identidade visual fica nesta pasta. Os layouts das telas e da land
 | `guia/` | Guia de marca e kit de marca em PDF, que são os arquivos para enviar a alguém |
 | `logo/` | Símbolo (`simbolo`, `simbolo-claro`) e logo horizontal (`logo-horizontal`, `-branco`), em SVG e PNG |
 | `codigo/` | Cores e fontes prontas para usar no código: CSS, tema do Tailwind e `tokens.json` |
+| `cracha/` | Crachá (frente, verso) e fita do cordão: PNGs para aprovar e PDFs para a gráfica, gerados por `fonte/gerar_cracha.py` |
 | `fotos/` | Foto do topo da landing (original, versão azul e recorte), com o crédito em `CREDITO.md` |
-| `fonte/` | Os HTML de onde saíram os PDFs e os PNGs do logo. Para mudar a marca, edite aqui e gere de novo |
+| `fonte/` | Os HTML de onde saíram os PDFs e os PNGs do logo e do crachá. Para mudar a marca, edite aqui e gere de novo |
 
 ## Essencial
 

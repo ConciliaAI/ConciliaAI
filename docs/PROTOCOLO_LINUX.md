@@ -95,7 +95,7 @@ if [ ! -f .env ]; then
     cp .env.exemplo .env
 fi
 ```
-*(Opcional: edite o `.env` para inserir sua chave `ANTHROPIC_API_KEY` se desejar usar a IA multimodal Claude, ou personalize `CONCILIA_SENHA_ADMIN`)*.
+*(Opcional: edite o `.env` para inserir sua chave `GEMINI_API_KEY` (grátis em https://aistudio.google.com/apikey) se desejar usar a IA multimodal, ou personalize `CONCILIA_SENHA_ADMIN`)*.
 
 #### 5. Iniciar o servidor com Uvicorn:
 ```bash
@@ -126,10 +126,6 @@ No Linux, todas as chamadas utilizam `.venv/bin/python` em vez de `.venv\Scripts
 .venv/bin/python ferramentas/medir_acerto.py
 ```
 
-### Medir consumo e custos com Claude (requer chave no `.env`):
-```bash
-.venv/bin/python ferramentas/medir_custo_ia.py --paginas 10 --modelos opus,sonnet,haiku --dolar 5.40
-```
 
 ---
 

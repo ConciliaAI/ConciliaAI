@@ -20,6 +20,9 @@ from . import (
     avaliacao,
     conciliacao,
     config,
+    danfe,
+    ia,
+    notificacoes,
     db,
     fiscal,
     pipeline,
@@ -228,9 +231,10 @@ def estado(request: Request):
     if not conta:
         u = None
     return {
-        "claude_configurado": config.claude_configurado(),
-        "modelo": config.MODELO,
+        "claude_configurado": config.ia_configurada(),
+        "modelo": ia.resumo(), "ias": ia.estado(),
         "cadastro_aberto": config.CADASTRO_ABERTO,
+        "acesso_livre": config.ACESSO_LIVRE,
         "usuario": {k: u[k] for k in ("usuario", "nome", "perfil")} if u else None,
         "conta": {**conta, "documentos": documentos_da_conta(conta_id),
                   "limite_documentos": config.LIMITE_DOCUMENTOS} if u else None,
@@ -288,6 +292,13 @@ def visao(ws: str):
         "ativos": db.q("SELECT * FROM envios WHERE ws=? AND status IN ('fila','processando','pausado','falhou','recebendo') ORDER BY id DESC", (ws,)),
         "recentes": db.q("SELECT * FROM envios WHERE ws=? ORDER BY id DESC LIMIT 5", (ws,)),
     }
+
+
+@app.get("/api/ws/{ws}/notificacoes")
+def listar_notificacoes(ws: str):
+    """Sino do topo: notas com problema, envios que pararam, dúvidas da leitura e IA fora do ar."""
+    _ws(ws)
+    return notificacoes.listar(ws)
 
 
 @app.get("/api/ws/{ws}/contagens")
@@ -415,6 +426,9 @@ def cancelar(request: Request, eid: int):
     if e["status"] not in ("fila", "processando", "pausado", "falhou"):
         raise HTTPException(400, "Este envio já terminou e não pode ser cancelado.")
     db.x("UPDATE envios SET status='cancelado', terminado_em=? WHERE id=?", (db.agora(), eid))
+    # O envio cancelado não vira documentos: libera os arquivos para poderem ser enviados de novo
+    # (sem isso o reenvio caía em "já foi enviado no envio #N" e o arquivo nunca era lido).
+    db.x("DELETE FROM arquivos WHERE envio_id=?", (eid,))
     db.evento(eid, f"Cancelado por {u['nome']} na página {e['feitas'] + 1}.")
     return {"ok": True}
 
@@ -496,6 +510,7 @@ def decisao(request: Request, did: int, corpo: dict):
     for d in db.q("""SELECT id FROM docs WHERE ws=? AND status='confirmado'
                      AND (dados IS NULL OR dados LIKE '%"provisorio": true%')""", (ws,)):
         conciliacao.extrair_doc(d["id"])
+    danfe.pendentes(ws)  # DANFE aceito na revisão (ou confirmado agora): grava a nota sem reenviar à fila
     conciliacao.conciliar(ws)
     return resultado
 
@@ -1073,7 +1088,7 @@ def relatorio(ws: str, tipo: str = "divergencias"):
 def ler_config(ws: str):
     _ws(ws)
     return {"config": db.get_config(ws), "tipos": db.tipos_ws(ws),
-            "claude_configurado": config.claude_configurado(), "modelo": config.MODELO,
+            "claude_configurado": config.ia_configurada(), "modelo": ia.resumo(), "ias": ia.estado(),
             "acessos": db.q("SELECT COUNT(*) c FROM acessos WHERE ws=?", (ws,), um=True)["c"]}
 
 

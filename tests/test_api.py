@@ -102,6 +102,11 @@ def test_fluxo_completo(cliente):
     divs = cliente.get("/api/ws/horizonte/divergencias").json()["divergencias"]
     assert sorted(d["regra"] for d in divs) == ["SEM_CONTRATO", "VALOR_DIVERGENTE"]
 
+    # O sino do topo lista as duas notas com problema, a mais grave (sem contrato) primeiro.
+    avisos = cliente.get("/api/ws/horizonte/notificacoes").json()
+    assert avisos["notas_com_problema"] == 2
+    assert avisos["itens"][0]["severidade"] == "critica" and "777" in avisos["itens"][0]["titulo"]
+
     # Dado pessoal escondido no texto do contrato.
     texto = cliente.get(f"/api/docs/{contrato['id']}").json()["texto"]
     assert "321.654.987-00" not in texto

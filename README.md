@@ -67,7 +67,7 @@ Todas as telas estão no front novo; a pasta `web/` guarda a versão anterior, u
 
 | Diferencial | Como funciona |
 |---|---|
-| Multimodal | Com `ANTHROPIC_API_KEY` no `.env`, o Claude lê **imagem + texto** de cada página e extrai os campos dos contratos. Sem chave ou se falhar, usa a leitura local |
+| Multimodal | Com `GEMINI_API_KEY` no `.env`, o Gemini lê **imagem + texto** de cada página e extrai os campos dos contratos. Sem chave ou se falhar, usa a leitura local |
 | Retomada após falha | Cada página é salva ao terminar; queda, reinício ou fechamento continua da próxima página, sem refazer as anteriores |
 | Anonimização | CPF/RG, conta, saúde, endereço e contato escondidos no texto, na busca, na imagem e no PDF; ver o original exige motivo, registrado |
 
@@ -110,7 +110,7 @@ O administrador cria, troca e revoga as chaves em `/api/integracoes`; cada uso f
 
 ## Resultado medido
 
-Lote fictício gerado com gabarito: 8 fornecedores, **124 páginas num TIFF só de imagem** (contratos de 9 páginas, aditivos e notas misturados; ~6% das folhas tortas, borradas e apagadas) + 24 XML de NFS-e. Processado no notebook, sem a chave do Claude, em cerca de 5 minutos (OCR local, ~2 s por página).
+Lote fictício gerado com gabarito: 8 fornecedores, **124 páginas num TIFF só de imagem** (contratos de 9 páginas, aditivos e notas misturados; ~6% das folhas tortas, borradas e apagadas) + 24 XML de NFS-e. Processado no notebook, sem a chave da IA, em cerca de 5 minutos (OCR local, ~2 s por página).
 
 | Medida | Resultado |
 |---|---|
@@ -137,7 +137,7 @@ flowchart LR
     R --> C{Confiança}
     C -->|alta| D[Documento pronto]
     C -->|baixa| H[Revisão humana]
-    R -. opcional .-> L[Claude multimodal<br/>imagem + texto]
+    R -. opcional .-> L[Gemini multimodal<br/>imagem + texto]
     X[XML NFS-e, NF-e,<br/>NFC-e, CT-e] --> Q[Leitores fiscais<br/>sem OCR]
     D --> K[Conciliação<br/>nota × contrato × aditivo vigente]
     Q --> K
@@ -152,7 +152,7 @@ flowchart LR
 | API | Python 3.12, FastAPI, Uvicorn | Rotas REST, login por cookie assinado, perfis (admin, revisor, operador), contas e workspaces isolados |
 | Fila | Trabalhador em segundo plano (`app/pipeline.py`) | Processa cada envio página a página e grava cada página ao terminar |
 | Leitura | PyMuPDF, Pillow, RapidOCR (ONNX Runtime) | Renderiza PDF, TIFF e fotos e faz o OCR no próprio servidor, sem custo por página |
-| IA | Claude (`claude-opus-5-5`, opcional) | Lê imagem e texto juntos para tipo, fronteira e campos; sem chave ou em falha, usa a leitura local |
+| IA | Gemini (`gemini-3.8-flash`, plano gratuito na fase de testes, opcional) | Lê imagem e texto juntos para tipo, fronteira e campos; sem chave ou em falha, usa a leitura local |
 | Documentos fiscais | lxml, validação XSD | Leitores próprios de NFS-e, NF-e, NFC-e e CT-e direto do XML |
 | Banco | SQLite (FTS5) ou Postgres no Supabase (tsvector) | Mesmo código para os dois; busca de texto nos dois |
 | Arquivos | Disco local ou Supabase Storage | Imagens das páginas e originais |
@@ -167,7 +167,7 @@ flowchart LR
 - **Lotes grandes:** até 300 MB e 2.000 páginas por arquivo (configurável). A fila lê uma página por vez, o que mantém a memória estável em lotes de milhares de páginas.
 - **Limite por conta:** até 100.000 documentos por conta, somando os workspaces, com isolamento total entre contas.
 - **ERP sem duplicidade:** o mesmo pedido repetido com a mesma `Idempotency-Key` devolve o resultado original, mesmo com tentativas simultâneas.
-- **IA com plano B:** se a API do Claude falhar ou não estiver configurada, a leitura local assume, e a página registra qual motor foi usado.
+- **IA com plano B:** se a API do Gemini falhar ou não estiver configurada, a leitura local assume, e a página registra qual motor foi usado.
 - **Na dúvida, uma pessoa decide:** abaixo de 75% de confiança, ou com página repetida ou faltando, o documento vai para a revisão humana, com o motivo.
 - **Dados protegidos:** CPF, RG, conta, saúde, endereço e contato são mascarados no texto, na busca, na imagem e no PDF. Ver o original exige motivo, que fica registrado.
 - **Testado a cada mudança:** 131 testes cobrem leitura, conciliação, contas, ERP (concorrência e idempotência), Storage e migração do banco, rodando no SQLite e no Postgres.
@@ -181,7 +181,7 @@ flowchart LR
 | Docker | `docker build -t concilia-ai .` e `docker run -p 8000:8000 -v concilia-dados:/dados concilia-ai` | http://127.0.0.1:8000 |
 | Produção (VPS) | `docker compose up -d --build`, roteiro em [deploy/LEIA-ME.md](deploy/LEIA-ME.md) | https://concilia.2.25.226.129.nip.io |
 
-Configuração pelo `.env` (modelo em `.env.exemplo`): senhas das contas, `ANTHROPIC_API_KEY` para ligar o Claude, `DATABASE_URL` e `SUPABASE_*` para Postgres e Storage ([docs/SUPABASE.md](docs/SUPABASE.md)). Sem nada disso, roda com SQLite e OCR local.
+Configuração pelo `.env` (modelo em `.env.exemplo`): senhas das contas, `GEMINI_API_KEY` para ligar o Gemini, `DATABASE_URL` e `SUPABASE_*` para Postgres e Storage ([docs/SUPABASE.md](docs/SUPABASE.md)). Sem nada disso, roda com SQLite e OCR local.
 
 Testes:
 - **Linux:** `.venv/bin/pytest tests -q`
@@ -193,7 +193,7 @@ Testes:
 app/conciliacao.py  regras de conferência, decisões e medição contra o gabarito
 app/fiscal.py       leitura do XML da NFS-e e dos campos de contratos, aditivos e notas
 app/pipeline.py     fila: recebe, renderiza, lê e agrupa as páginas; retoma após falha
-app/analise.py      tipo, início de documento e confiança (local ou Claude)
+app/analise.py      tipo, início de documento e confiança (local ou Gemini)
 app/anonimizar.py   dados protegidos no texto e na imagem
 app/parser_*.py     leitura do XML de NF-e, NFC-e e CT-e (roteador_fiscal.py escolhe o leitor)
 app/classificacao_subtipos.py  subtipo do documento (DANFE, DACTE, NFS-e…) pelos sinais do texto
@@ -222,7 +222,7 @@ Como o time trabalha (branches, PRs e testes): **[CONTRIBUTING.md](CONTRIBUTING.
 
 - **Validado com dados fictícios.** Próximo passo: piloto com documentos reais de um cliente.
 - Login, banco SQLite e segurança são de demonstração, não de produção. Sem criptografia do banco nem política de retenção.
-- Com o Claude ligado, as páginas vão para a API da Anthropic antes de serem anonimizadas; em produção isso exige contrato de tratamento de dados (LGPD).
+- Com o Gemini ligado, as páginas vão para a API do Google antes de serem anonimizadas. No plano gratuito o Google pode usar esses dados: só documentos de teste. Em produção, plano pago com contrato de tratamento de dados (LGPD).
 - O XML de exemplo da NFS-e imita o leiaute nacional; falta validar com o XSD oficial e com notas reais. Para NF-e, NFC-e e CT-e a validação XSD existe, mas depende de instalar os esquemas oficiais, e o protocolo do XML não é uma consulta à SEFAZ.
 - Leitura local leva cerca de 2 a 3 segundos por página digitalizada; lotes de milhares de páginas pedem mais de um processador trabalhando ao mesmo tempo.
 - Os avisos ao fornecedor são gerados e registrados, mas o envio é feito pelo e-mail de quem revisa (não há servidor de e-mail).

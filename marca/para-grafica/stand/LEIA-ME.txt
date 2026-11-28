@@ -1,0 +1,17 @@
+CONCILIA AI - LOGO DO STAND
+===========================
+
+- concilia-ai_logo-stand_vetor-texto-em-curvas.pdf  -> usar este para imprimir
+- concilia-ai_logo-stand.svg                        -> o mesmo, em SVG
+- concilia-ai_logo-stand_6000px.png                 -> só para tela/prévia
+
+Vetor com o texto já em curvas: não precisa da fonte e amplia sem perder qualidade.
+Fundo branco, com margem igual nos quatro lados.
+
+CORES
+Azul Noite (símbolo e "concilia")  HEX #0F1E3D  RGB 15/30/61   CMYK ref. C75 M51 Y0 K76
+Azul Confere (".ai")               HEX #2F6BFF  RGB 47/107/255 CMYK ref. C82 M58 Y0 K0
+Branco (fundo)                     HEX #FFFFFF                 CMYK C0 M0 Y0 K0
+
+O CMYK é uma conversão de referência. O azul Confere é bem vivo e pode sair
+mais apagado: pedimos prova de cor antes de rodar.

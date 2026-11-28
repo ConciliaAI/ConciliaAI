@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Concilia AI · Panfleto A5</title>
+<link rel="stylesheet" href="panfleto.css">
+<script>
+  /* panfleto.html#grafica = versão para a gráfica, com 3 mm de sangria */
+  if (location.hash === "#grafica") {
+    document.documentElement.classList.add("sangria");
+    document.write('<style>@page { size: 154mm 216mm; margin: 0; }</style>');
+  }
+</script>
+</head>
+<body>
+
+<!-- ======================= FRENTE ======================= -->
+<section class="folha" id="frente">
+  <div class="f-faixa"></div>
+  <div class="f-topo"></div>
+
+  <header class="f-cab">
+    <img src="img/logo-horizontal-branco.svg" alt="concilia.ai">
+    <span class="selo">CONFERÊNCIA DE NOTA FISCAL COM IA</span>
+  </header>
+
+  <div class="f-texto">
+    <div class="olho">Document AI para BPO e contabilidade</div>
+    <h1>Lote misturado entra.<br><span>Nota conferida</span> sai.</h1>
+    <p>A <b>Concilia AI</b> é uma plataforma com IA que faz a conferência documental que hoje é feita à mão: lê o lote inteiro, entende cada documento e <b>cruza a nota fiscal com o contrato do fornecedor</b>. Na dúvida, pergunta a uma pessoa.</p>
+    <div class="fluxo">
+      <div class="etapa">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 19h16"/></svg></div>
+        <div><b>Entra</b><span>Notas, contratos e aditivos misturados num arquivo só, digitais ou escaneados.</span></div>
+      </div>
+      <div class="etapa sai">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7"/></svg></div>
+        <div><b>Sai</b><span>Cada documento separado e pesquisável, os dados lidos e as divergências com o motivo.</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tela"><img src="img/tela-revisao.png" alt="Tela de revisão humana da Concilia AI"></div>
+  <div class="alerta">
+    <b>Valor acima do contratado</b>
+    <small>A nota cobra R$ 6.850,00; o contrato prevê R$ 4.350,00. Diferença de R$ 2.500,00.</small>
+  </div>
+
+  <div class="f-meio">
+    <div>
+      <h3>Como funciona</h3>
+      <div class="passos">
+        <div class="passo">
+          <div class="losango"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="11" height="14" rx="2"/><path d="M9 21h9a2 2 0 0 0 2-2V8"/></svg></div>
+          <div><b>Separa o lote</b><span>Descobre onde cada documento começa e termina, mesmo escaneado e fora de ordem.</span></div>
+        </div>
+        <div class="passo">
+          <div class="losango"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></div>
+          <div><b>Lê e classifica</b><span>OCR pesquisável. Nota, contrato, aditivo, medição. XML de NFS-e, NF-e e CT-e.</span></div>
+        </div>
+        <div class="passo">
+          <div class="losango"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7"/></svg></div>
+          <div><b>Confere nota × contrato</b><span>Valor com aditivos, vigência, duplicidade e serviço. Mostra de onde vem cada diferença.</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="numeros">
+      <div class="olho">Números medidos</div>
+      <div class="n"><div class="num">97%</div><span>de acerto no início e fim dos documentos</span></div>
+      <div class="n"><div class="num">100%</div><span>de acerto no que foi aprovado sem revisão</span></div>
+      <div class="n"><div class="num">~2 s</div><span>por página lida</span></div>
+      <small>Lê XML de NFS-e, NF-e e CT-e, PDF, TIFF, foto e ZIP.</small>
+    </div>
+  </div>
+
+  <footer class="f-rodape">
+    <div class="cta">
+      <div class="olho">Teste agora, sem login</div>
+      <h2>Escaneie e veja<br>a Concilia <span class="azul">funcionando.</span></h2>
+      <div class="url">concilia.2.25.226.129.nip.io</div>
+    </div>
+    <div class="qr"><img src="img/qr-plataforma.svg" alt="QR code da plataforma"></div>
+  </footer>
+</section>
+
+<!-- ======================= VERSO ======================= -->
+<section class="folha" id="verso">
+  <div class="v-faixa"></div>
+  <div class="v-topo"></div>
+
+  <header class="v-cab">
+    <div class="linha">
+      <img src="img/logo-horizontal-branco.svg" alt="concilia.ai" style="height:22px">
+      <span class="selo">BPO · CONTABILIDADE · TERCEIROS</span>
+    </div>
+    <div class="olho">Quem faz a Concilia AI</div>
+    <h2>Na dúvida,<br>a gente <span>pergunta.</span></h2>
+    <p><b>Conheça a nossa equipe:</b> produto, design, desenvolvimento, qualidade e negócios. Chama no LinkedIn.</p>
+  </header>
+
+  <div class="equipe">
+    <!-- Troque NOME, @perfil e o QR (img/qr-linkedin-N.svg) de cada um -->
+    <article class="membro ">
+      <img class="foto" src="img/membro4.png" alt="">
+      <div><h3>Eduardo Noronha</h3><span class="papel">Design UX/UI e Front-end</span></div>
+      <div class="contato"><div class="in"><i>in</i><div>in/eduardo-noronha-37669734b<small>LinkedIn</small></div></div><img src="img/qr-linkedin-eduardo-noronha-37669734b.svg" alt=""></div>
+    </article>
+    <article class="membro ">
+      <img class="foto" src="img/membro1.png" alt="">
+      <div><h3>Kauã Souto</h3><span class="papel">Analista de Testes e Qualidade de Software</span></div>
+      <div class="contato"><div class="in"><i>in</i><div>in/kauasilva31286b320<small>LinkedIn</small></div></div><img src="img/qr-linkedin-kauasilva31286b320.svg" alt=""></div>
+    </article>
+    <article class="membro neg">
+      <img class="foto" src="img/membro3.png" alt="">
+      <div><h3>Ingridy Silva</h3><span class="papel">Analista de Negócios</span></div>
+      <div class="contato"><div class="in"><i>in</i><div>in/ingridy-silva-contato<small>LinkedIn</small></div></div><img src="img/qr-linkedin-ingridy-silva-contato.svg" alt=""></div>
+    </article>
+    <article class="membro ">
+      <img class="foto" src="img/membro2.png" alt="">
+      <div><h3>Ruan Ferreira</h3><span class="papel">Desenvolvedor Backend</span></div>
+      <div class="contato"><div class="in"><i>in</i><div>in/ruanfs<small>LinkedIn</small></div></div><img src="img/qr-linkedin-ruanfs.svg" alt=""></div>
+    </article>
+    <article class="membro neg">
+      <img class="foto" src="img/membro5.png" alt="">
+      <div><h3>Martha Machado</h3><span class="papel">Líder de Produto e Desenvolvimento Técnico</span></div>
+      <div class="contato"><div class="in"><i>in</i><div>in/marthamachadovieira<small>LinkedIn</small></div></div><img src="img/qr-linkedin-marthamachadovieira.svg" alt=""></div>
+    </article>
+    <article class="membro ">
+      <img class="foto" src="img/membro6.png" alt="">
+      <div><h3>Leonardo Bernardo</h3><span class="papel">Desenvolvedor Backend</span></div>
+      <div class="contato"><div class="in"><i>in</i><div>in/leonardo0503<small>LinkedIn</small></div></div><img src="img/qr-linkedin-leonardo0503.svg" alt=""></div>
+    </article>
+  </div>
+
+  <footer class="v-rodape">
+    <img src="img/logo-horizontal.svg" alt="concilia.ai">
+    <div class="info"><b>concilia.2.25.226.129.nip.io</b><br>Hack Garanhuns Tech 2026 · desafio proposto pela Bernhoeft</div>
+  </footer>
+  <div class="v-canto"></div>
+</section>
+
+</body>
+</html>

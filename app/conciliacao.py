@@ -7,7 +7,7 @@ import json
 import re
 import threading
 
-from . import analise, db, fiscal
+from . import analise, db, fiscal, notificacoes
 from .fiscal import TIPO_ADITIVO, TIPO_CONTRATO, TIPO_NOTA, brl, fmt_cnpj, fmt_data
 
 REGRAS = {
@@ -270,6 +270,7 @@ def _conciliar(ws: str) -> dict:
         for p in db.q("SELECT texto FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ?", (d["envio_id"], d["pag_ini"], d["pag_fim"])):
             texto_duvida += " " + fiscal.so_digitos(p["texto"])
     abertas = 0
+    novas = []  # divergências que apareceram agora: viram aviso fora do sistema (app/notificacoes.py)
     for nota in notas:
         achados, c, obs = avaliar_nota(nota, contratos, aditivos, notas, tol)
         esperando = False
@@ -298,6 +299,8 @@ def _conciliar(ws: str) -> dict:
                         esperado, encontrado, status, criado_em) VALUES(?,?,?,?,?,?,?,?,?, 'aberta', ?)""",
                      (ws, nota["id"], c["id"] if c else None, nota["fornecedor_id"], regra, sev, msg, esperado,
                       encontrado, db.agora()))
+                novas.append({"numero": nota["numero"], "prestador": nota["nome_prestador"], "titulo": REGRAS[regra][0],
+                              "mensagem": msg, "severidade": sev})
         for regra, d in existentes.items():
             if regra not in vistas and d["status"] == "aberta":
                 db.x("DELETE FROM divergencias WHERE id=?", (d["id"],))
@@ -315,6 +318,7 @@ def _conciliar(ws: str) -> dict:
             status = "conciliada"
         db.x("UPDATE notas SET contrato_id=?, status=?, observacao=? WHERE id=?",
              (c["id"] if c else None, status, obs, nota["id"]))
+    notificacoes.nota_com_problema(ws, novas)
     return {"notas": len(notas), "com_divergencia": abertas}
 
 

@@ -6,7 +6,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import analise, conciliacao, config, db, fiscal, ocr, roteador_fiscal
+from . import analise, conciliacao, config, danfe, db, fiscal, ocr, roteador_fiscal
 from .classificacao_subtipos import identificar_subtipo, TIPO_COMPATIVEL
 from . import arquivos as armazenamento
 from .config import ENVIOS, PAGINAS
@@ -244,7 +244,7 @@ class Trabalhador(threading.Thread):
         cfg = db.get_config(ws)
         usar_claude = cfg.get("usar_claude") == "1"
         db.x("UPDATE envios SET status='processando', erro=NULL, motor=? WHERE id=?",
-             ("claude" if usar_claude and analise.config.claude_configurado() else "local", eid))
+             ("ia" if usar_claude and analise.config.ia_configurada() else "local", eid))
         tipos = db.tipos_ws(ws)
         exemplos = db.q("SELECT * FROM exemplos WHERE ws=?", (ws,))
         pendentes = db.q("SELECT * FROM paginas WHERE envio_id=? AND status='pendente' ORDER BY n", (eid,))
@@ -290,6 +290,11 @@ class Trabalhador(threading.Thread):
                  (eid, eid))
         agrupar(eid)
         conciliacao.extrair_envio(eid)
+        # DANFE (NF-e de produto) não tem contrato: a conferência é da nota com ela mesma (app/danfe.py).
+        r_danfe = danfe.registrar_envio(eid)
+        if r_danfe["notas"]:
+            db.evento(eid, f"DANFE: {r_danfe['notas']} nota(s) conferida(s), {r_danfe['com_problema']} com problema "
+                           "(enviadas para a Revisão humana).")
         r = conciliacao.conciliar(ws)
         db.x("UPDATE envios SET status='concluido', terminado_em=? WHERE id=?", (db.agora(), eid))
         n_docs = db.q("SELECT COUNT(*) c FROM docs WHERE envio_id=?", (eid,), um=True)["c"]

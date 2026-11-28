@@ -1,9 +1,10 @@
 """Decide, página a página: tipo do documento, se começa um documento novo e a confiança.
 
-Dois motores:
+Motores:
 - local: regras e palavras-chave sobre o texto lido (funciona sem internet e sem chave);
-- Claude: lê a imagem e o texto juntos (multimodal). Usado quando há ANTHROPIC_API_KEY.
-Se o Claude falhar, a página cai no motor local e isso fica registrado nos sinais.
+- IA: lê a imagem e o texto juntos. Várias IAs gratuitas em rodízio (app/ia.py): quando uma acaba a cota,
+  a próxima assume. Planos gratuitos: só documentos de teste.
+Se a IA falhar, a página cai no motor local e isso fica registrado nos sinais.
 """
 import base64
 import io
@@ -143,7 +144,7 @@ def analisar_local(texto: str, tipos: list[dict], anterior: dict | None, exemplo
     }
 
 
-# --------------------------------------------------------------- motor Claude
+# --------------------------------------------------------------- motor IA
 def _schema(nomes: list[str]) -> dict:
     return {
         "type": "object",
@@ -173,15 +174,6 @@ def _schema(nomes: list[str]) -> dict:
 USOS: list[dict] = []  # tokens cobrados em cada chamada (para medir custo real; ferramentas/medir_custo_ia.py)
 
 
-def registrar_uso(etapa: str, resp) -> None:
-    u = resp.usage
-    USOS.append({"etapa": etapa, "modelo": getattr(resp, "model", config.MODELO),
-                 "entrada": u.input_tokens, "saida": u.output_tokens,
-                 "cache_escrita": getattr(u, "cache_creation_input_tokens", 0) or 0,
-                 "cache_leitura": getattr(u, "cache_read_input_tokens", 0) or 0})
-    del USOS[:-5000]  # não cresce sem limite num servidor ligado por muito tempo
-
-
 def _imagem_b64(png: str) -> str:
     with Image.open(png) as im:
         im = im.convert("RGB")
@@ -191,13 +183,10 @@ def _imagem_b64(png: str) -> str:
     return base64.standard_b64encode(buf.getvalue()).decode()
 
 
-def analisar_claude(png: str, texto: str, tipos: list[dict], anterior: dict | None) -> dict:
-    import anthropic
-
-    nomes = [t["nome"] for t in tipos]
+def _prompt_pagina(texto: str, nomes: list[str], anterior: dict | None) -> str:
     ant = ("nenhuma: esta é a primeira página do envio" if not anterior else
            f"tipo “{anterior.get('tipo')}”, pessoa “{anterior.get('pessoa') or '-'}”, CPF “{anterior.get('cpf') or '-'}”")
-    prompt = f"""Você analisa uma página de um lote de documentos de fornecedores terceirizados: notas fiscais de serviço (NFS-e/DANFSe), contratos de prestação de serviços, aditivos, medições e comprovantes. O lote vem misturado: vários documentos em sequência, fora de ordem, às vezes digitalizados ou fotografados.
+    return f"""Você analisa uma página de um lote de documentos de fornecedores terceirizados: notas fiscais de serviço (NFS-e/DANFSe), contratos de prestação de serviços, aditivos, medições e comprovantes. O lote vem misturado: vários documentos em sequência, fora de ordem, às vezes digitalizados ou fotografados.
 
 Olhe a imagem e o texto lido pelo OCR (que pode ter erros) e decida:
 1. tipo: qual destes tipos é esta página: {", ".join(nomes)}. Use "Não identificado" se nenhum servir.
@@ -213,53 +202,49 @@ Página anterior: {ant}.
 <texto_ocr>
 {(texto or '')[:6000]}
 </texto_ocr>"""
-    cliente = anthropic.Anthropic()
-    pedido = dict(
-        model=config.MODELO,
-        max_tokens=8000,
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": _schema(nomes)}},
-        messages=[{"role": "user", "content": [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _imagem_b64(png)}},
-            {"type": "text", "text": prompt},
-        ]}],
-    )
-    if config.MODELO.startswith("claude-haiku"):
-        resp = cliente.messages.create(**pedido)  # Haiku não tem fallback no servidor
-    else:
-        try:
-            resp = cliente.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **pedido)
-        except TypeError:
-            resp = cliente.beta.messages.create(betas=["server-side-fallback-2026-07-01"],
-                                                extra_body={"fallbacks": "default"}, **pedido)
-    registrar_uso("pagina", resp)
-    if resp.stop_reason == "refusal":
-        raise RuntimeError("o modelo recusou a página")
-    if resp.stop_reason == "max_tokens":
-        raise RuntimeError("resposta cortada")
-    dados = json.loads(next(b.text for b in resp.content if b.type == "text"))
-    conf = int(max(0, min(100, dados["confianca"])))
-    cands = [[dados["tipo"], conf]] + [[a, max(1, (100 - conf) // 2)] for a in dados["alternativas"][:2] if a != dados["tipo"]]
+
+
+def _resultado_ia(dados: dict, anterior: dict | None, nomes: list[str], motor: str, rotulo: str) -> dict:
+    validos = set(nomes) | {"Não identificado"}
+    tipo = dados.get("tipo") if dados.get("tipo") in validos else "Não identificado"
+    conf = int(max(0, min(100, dados.get("confianca") or 0)))
+    alts = [a for a in (dados.get("alternativas") or [])[:2] if a != tipo and a in validos]
+    cands = [[tipo, conf]] + [[a, max(1, (100 - conf) // 2)] for a in alts]
     return {
-        "tipo": dados["tipo"], "conf": conf, "inicio": bool(dados["inicia_documento"]) or anterior is None,
-        "sinais": ["Claude (imagem + texto): " + s for s in dados["sinais"][:3]],
-        "candidatos": cands, "pessoa": dados["pessoa"] or None, "cpf": dados["cpf"] or None,
-        "empresa": dados["empresa"] or None, "sensiveis": dados["dados_sensiveis"], "motor": "claude",
+        "tipo": tipo, "conf": conf, "inicio": bool(dados.get("inicia_documento")) or anterior is None,
+        "sinais": [f"{rotulo}: " + str(s) for s in (dados.get("sinais") or [])[:3]],
+        "candidatos": cands, "pessoa": dados.get("pessoa") or None, "cpf": dados.get("cpf") or None,
+        "empresa": dados.get("empresa") or None, "sensiveis": dados.get("dados_sensiveis") or [], "motor": motor,
     }
 
 
+def analisar_ia(png: str, texto: str, tipos: list[dict], anterior: dict | None) -> dict:
+    """Pergunta à primeira IA disponível do rodízio (app/ia.py)."""
+    from . import ia
+
+    nomes = [t["nome"] for t in tipos]
+    dados, provedor = ia.gerar_json(_prompt_pagina(texto, nomes, anterior), _schema(nomes), _imagem_b64(png))
+    p = ia.PROVEDORES[provedor]
+    return _resultado_ia(dados, anterior, nomes, provedor, "IA" + (" (imagem + texto)" if p["visao"] else " (texto)"))
+
+
+def _analisar_com_ia(png, texto, tipos, anterior):
+    """(resultado, None) ou (None, aviso) quando nenhuma IA do rodízio conseguiu."""
+    from . import ia
+    try:
+        return analisar_ia(png, texto, tipos, anterior), None
+    except ia.SemIA as e:
+        return None, "IA indisponível agora; usada a leitura local"
+    except Exception as e:  # resposta fora do esperado
+        return None, "A IA não concluiu; usada a leitura local"
+
+
 def analisar(png, texto, tipos, anterior, exemplos, usar_claude: bool) -> dict:
-    if usar_claude and config.claude_configurado():
-        import anthropic
-        try:
-            return analisar_claude(png, texto, tipos, anterior)
-        except anthropic.RateLimitError:
-            aviso = "Claude ocupado (limite de uso); usada a leitura local"
-        except anthropic.APIConnectionError:
-            aviso = "Sem conexão com o Claude; usada a leitura local"
-        except anthropic.APIStatusError as e:
-            aviso = f"Claude respondeu erro {e.status_code}; usada a leitura local"
-        except Exception as e:  # resposta inesperada ou recusa
-            aviso = f"Claude não concluiu ({e}); usada a leitura local"
+    """usar_claude é o interruptor "usar IA" do workspace (nome antigo mantido no banco)."""
+    if usar_claude and config.ia_configurada():
+        r, aviso = _analisar_com_ia(png, texto, tipos, anterior)
+        if r:
+            return r
         r = analisar_local(texto, tipos, anterior, exemplos)
         r["sinais"].insert(0, aviso)
         return r
