@@ -5,7 +5,7 @@ python-multipart
 lxml>=5,<7  # validacao opcional dos esquemas fiscais oficiais locais
 pymupdf
 pillow
-anthropic
+httpx  # chamadas ao Gemini e ao Storage do Supabase
 psycopg[binary]>=3.2  # Postgres (Supabase), usado quando DATABASE_URL está no .env
 rapidocr-onnxruntime
 # Gerador sintético com gabarito (scripts/generate_synthetic_batch.py)
@@ -13,4 +13,3 @@ Faker==37.1.0
 reportlab==4.3.1
 # Testes
 pytest
-httpx

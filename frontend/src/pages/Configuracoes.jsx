@@ -96,9 +96,25 @@ function Geral({ ws, cliente, dados, admin, salvar }) {
               acao={<span className={`rounded-full px-2.5 py-1 text-xs font-bold ${dados.claude_configurado ? 'bg-ok-fundo text-ok' : 'bg-papel text-apoio'}`}>
                 {dados.claude_configurado ? 'Pronto' : 'Desligado'}</span>}
               descricao={dados.claude_configurado
-                ? `Chave encontrada. Modelo: ${dados.modelo}.`
-                : 'Sem chave: a leitura usa OCR e regras locais. Para ligar, coloque ANTHROPIC_API_KEY no .env e reinicie.'}>
-        <Interruptor rotulo="Usar o Claude quando houver chave" detalhe="Lê a imagem e o texto da página juntos."
+                ? `Rodízio de IAs gratuitas: ${dados.modelo}. Quando uma acaba a cota, a próxima assume sozinha. Só documentos de teste.`
+                : 'Sem chave: a leitura usa OCR e regras locais. Para ligar, coloque GEMINI_API_KEY, GROQ_API_KEY, MISTRAL_API_KEY, CEREBRAS_API_KEY ou OPENROUTER_API_KEY no .env e reinicie.'}>
+        {dados.ias?.length > 0 && (
+          <ul className="grid gap-1.5 text-sm">
+            {dados.ias.map((v, n) => (
+              <li key={v.id} className="flex items-center justify-between gap-3 rounded-xl bg-papel px-3 py-2">
+                <span className="min-w-0">
+                  <b>{n + 1}. {v.rotulo}</b>{v.id.endsWith('#1') ? '' : ` (chave ${v.id.split('#')[1]})`}
+                  <span className="block truncate text-xs text-apoio">{v.modelo}{v.le_imagem ? '' : ' · só texto'}{v.sucessos ? ` · ${v.sucessos} resposta(s)` : ''}</span>
+                </span>
+                <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${v.disponivel ? 'bg-ok-fundo text-ok' : 'bg-ambar-fundo text-ambar-texto'}`}
+                      title={v.motivo || ''}>
+                  {v.disponivel ? 'Pronta' : `Pausa ${Math.ceil(v.pausa_segundos / 60)} min`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Interruptor rotulo="Usar a IA quando houver chave" detalhe="Lê a imagem e o texto da página juntos."
                      ligado={c.usar_claude === '1'} desabilitado={!admin} aoMudar={(v) => salvar({ usar_claude: v })} />
         <div className="grid gap-2 border-t border-borda pt-3">
           <b className="text-sm">Perguntar quando a confiança ficar abaixo de <span className="text-confere">{limiar}%</span></b>

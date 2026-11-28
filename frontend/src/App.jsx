@@ -130,7 +130,7 @@ export default function App() {
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-5">
-        <BarraTopo usuario={estado.usuario} clientes={clientes} ws={ws} aoTrocar={trocarWorkspace} alertas={(contagens?.pendencias || 0) + (contagens?.divergencias || 0)} aoAbrirMenu={() => setMenuAberto(true)}
+        <BarraTopo usuario={estado.usuario} clientes={clientes} ws={ws} aoTrocar={trocarWorkspace} aoAbrirMenu={() => setMenuAberto(true)}
                    aoBuscar={(t) => { setBusca(t); window.location.hash = 'busca' }} />
         {/* key={ws}: ao trocar de cliente, a tela recarrega do zero com os dados do novo workspace. */}
         <main key={ws} className="flex-1 rounded-[1.75rem] bg-white px-4 py-6 sm:px-8 sm:pt-[1.875rem] sm:pb-6">{pagina}</main>
