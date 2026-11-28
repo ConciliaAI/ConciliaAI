@@ -165,13 +165,39 @@ function CartaoFila({ item, ativo, aoClicar }) {
   )
 }
 
-function Pagina({ pagina, legenda, destaque, vazio }) {
+// Nota que chegou só como XML: não há página escaneada, então mostra os dados lidos do arquivo.
+function NotaXml({ item }) {
+  const linhas = [
+    ['Número', item.numero],
+    ['Prestador', item.nome_prestador],
+    ['CNPJ', item.cnpj_fmt],
+    ['Valor', brl(item.valor)],
+    ['Emissão', item.data_emissao ? new Date(item.data_emissao + 'T00:00').toLocaleDateString('pt-BR') : null],
+    ['Serviço', item.descricao],
+  ].filter(([, v]) => v)
+  return (
+    <div className="grid h-full w-full content-start gap-3 rounded-md bg-white p-4 text-left shadow-sm">
+      <span className="text-xs font-semibold uppercase tracking-wide text-apoio">NFS-e recebida em XML</span>
+      <dl className="grid gap-2 text-[0.8125rem]">
+        {linhas.map(([k, v]) => (
+          <div key={k} className="grid grid-cols-[5.5rem_1fr] gap-2">
+            <dt className="text-apoio">{k}</dt>
+            <dd className="min-w-0 break-words font-semibold">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {item.nota_id && <a href={`/api/notas/${item.nota_id}/xml`} className="mt-auto text-[0.8125rem] font-semibold text-azul underline-offset-2 hover:underline">Baixar o XML</a>}
+    </div>
+  )
+}
+
+function Pagina({ pagina, legenda, destaque, vazio, conteudo }) {
   return (
     <figure className={`grid gap-2.5 rounded-2xl p-4 ${destaque ? 'bg-nevoa' : 'bg-papel'}`}>
       <div className="grid h-[18.25rem] place-items-center overflow-hidden rounded-lg">
         {pagina
           ? <img src={imagem(pagina.id)} alt={`Página ${pagina.n} do lote`} className="max-h-full max-w-full rounded-md bg-white shadow-sm" />
-          : <span className="max-w-[16rem] text-center text-sm text-suave">{vazio || 'Página indisponível'}</span>}
+          : conteudo || <span className="max-w-[16rem] text-center text-sm text-suave">{vazio || 'Página indisponível'}</span>}
       </div>
       <figcaption className="flex justify-between gap-2 text-[0.8125rem]">
         <b className="truncate">{legenda}{pagina ? ` · página ${pagina.n} do lote` : ''}</b>
@@ -249,7 +275,8 @@ function Painel({ item, tipos, rotulos, podeDecidir, aoDecidir, ocupado }) {
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
         {grandes.map(([pg, legenda], i) => (
           <Pagina key={i} pagina={pg} legenda={legenda} destaque={i === 1}
-                  vazio={item.tipoItem === 'divergencia' && i === 1 && !item.contrato_doc_id ? 'Nenhum contrato deste prestador foi enviado' : null} />
+                  vazio={item.tipoItem === 'divergencia' && i === 1 && !item.contrato_doc_id ? 'Nenhum contrato deste prestador foi enviado' : null}
+                  conteudo={item.tipoItem === 'divergencia' && i === 0 && !item.nota_doc_id ? <NotaXml item={item} /> : null} />
         ))}
       </div>
 
