@@ -2,13 +2,11 @@
 
 Provedores (na ordem padrão, os de cota maior primeiro):
   gemini      Google AI Studio   GEMINI_API_KEY       lê imagem
-  groq        Groq               GROQ_API_KEY         lê imagem
   mistral     Mistral            MISTRAL_API_KEY      lê imagem
-  cerebras    Cerebras           CEREBRAS_API_KEY     só texto (usa o texto do OCR)
   openrouter  OpenRouter         OPENROUTER_API_KEY   lê imagem (modelos ":free")
 
 - Cada chave aceita várias, separadas por vírgula (GEMINI_API_KEY=chave1,chave2): cada uma é uma vaga no rodízio.
-- O modelo de cada um muda com <NOME>_MODELO (ex.: GROQ_MODELO=...). A ordem muda com CONCILIA_IA_ORDEM=groq,gemini.
+- O modelo de cada um muda com <NOME>_MODELO (ex.: MISTRAL_MODELO=...). A ordem muda com CONCILIA_IA_ORDEM=mistral,gemini.
 - Quando um provedor responde "limite" (429), "sem crédito" (402), chave inválida ou erro do servidor, ele fica
   em pausa por um tempo e o pedido vai na hora para o próximo. Só quando todos falham a página usa a leitura local.
 
@@ -20,21 +18,19 @@ import re
 import threading
 import time
 
-TIMEOUT = float(os.environ.get("CONCILIA_IA_TIMEOUT", "60"))
+from . import config  # noqa: F401  (lê o .env antes de procurar as chaves)
+
+TIMEOUT = float(os.environ.get("CONCILIA_IA_TIMEOUT", "45"))
 
 PROVEDORES = {
-    "gemini": {"rotulo": "Gemini", "tipo": "gemini", "modelo": "gemini-2.5-flash", "visao": True,
+    "gemini": {"rotulo": "Gemini", "tipo": "gemini", "modelo": "gemini-3.8-flash", "visao": True,
                "url": "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"},
-    "groq": {"rotulo": "Groq", "tipo": "openai", "modelo": "meta-llama/llama-4-scout-17b-16e-instruct", "visao": True,
-             "url": "https://api.groq.com/openai/v1/chat/completions"},
     "mistral": {"rotulo": "Mistral", "tipo": "openai", "modelo": "mistral-small-latest", "visao": True,
                 "url": "https://api.mistral.ai/v1/chat/completions"},
-    "cerebras": {"rotulo": "Cerebras", "tipo": "openai", "modelo": "gpt-oss-120b", "visao": False,
-                 "url": "https://api.cerebras.ai/v1/chat/completions"},
-    "openrouter": {"rotulo": "OpenRouter", "tipo": "openai", "modelo": "google/gemma-3-27b-it:free", "visao": True,
+    "openrouter": {"rotulo": "OpenRouter", "tipo": "openai", "modelo": "openrouter/free", "visao": True,
                    "url": "https://openrouter.ai/api/v1/chat/completions"},
 }
-ORDEM_PADRAO = ["gemini", "groq", "mistral", "cerebras", "openrouter"]
+ORDEM_PADRAO = ["gemini", "mistral", "openrouter"]
 
 
 class SemIA(RuntimeError):
@@ -150,7 +146,7 @@ def _chamar(nome: str, chave: str, prompt: str, schema: dict, imagem: str | None
             return _chamar_gemini(p, _modelo(nome), chave, prompt, schema, imagem)
         return _chamar_openai(nome, p, _modelo(nome), chave, prompt, schema, imagem)
     except httpx.TimeoutException:
-        raise _Falha("demorou demais para responder", 60)
+        raise _Falha("demorou demais para responder", 900)  # travada: fica 15 min fora para não atrasar cada página
     except httpx.HTTPError:
         raise _Falha("sem conexão", 60)
 
@@ -237,7 +233,7 @@ def _chamar_gemini(p, modelo, chave, prompt, schema, imagem) -> dict:
 
 
 def _chamar_openai(nome, p, modelo, chave, prompt, schema, imagem) -> dict:
-    """Groq, Mistral, Cerebras e OpenRouter falam o formato de chat da OpenAI."""
+    """Mistral e OpenRouter falam o formato de chat da OpenAI."""
     import httpx
 
     texto = (prompt + "\n\nResponda somente com um objeto JSON válido, sem comentários, seguindo este JSON Schema:\n"

@@ -49,7 +49,7 @@ O processamento usa a CPU do computador: conte uns 2 a 3 segundos por página di
 2. Copie `.env.exemplo` para `.env` e cole a chave: `GEMINI_API_KEY=...`
 3. Feche e abra o **iniciar.bat** de novo.
 
-Com a chave, cada página é lida pelo Gemini (`gemini-2.5-flash`, troque com `GEMINI_MODELO`) olhando **a imagem e o texto juntos**. Sem a chave, ou se o Gemini falhar (por exemplo, no limite de requisições por minuto do plano gratuito), a página usa a leitura local (OCR + regras), e isso fica anotado nos sinais da página.
+Com a chave, cada página é lida pelo Gemini (`gemini-3.8-flash`, troque com `GEMINI_MODELO`) olhando **a imagem e o texto juntos**. Sem a chave, ou se o Gemini falhar (por exemplo, no limite de requisições por minuto do plano gratuito), a página usa a leitura local (OCR + regras), e isso fica anotado nos sinais da página.
 
 **Atenção:** no plano gratuito o Google pode usar o que é enviado para melhorar os produtos dele. Use só documentos de teste (as DANFEs geradas), nunca documento real de cliente.
 

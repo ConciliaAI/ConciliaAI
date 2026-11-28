@@ -152,7 +152,7 @@ flowchart LR
 | API | Python 3.12, FastAPI, Uvicorn | Rotas REST, login por cookie assinado, perfis (admin, revisor, operador), contas e workspaces isolados |
 | Fila | Trabalhador em segundo plano (`app/pipeline.py`) | Processa cada envio página a página e grava cada página ao terminar |
 | Leitura | PyMuPDF, Pillow, RapidOCR (ONNX Runtime) | Renderiza PDF, TIFF e fotos e faz o OCR no próprio servidor, sem custo por página |
-| IA | Gemini (`gemini-2.5-flash`, plano gratuito na fase de testes, opcional) | Lê imagem e texto juntos para tipo, fronteira e campos; sem chave ou em falha, usa a leitura local |
+| IA | Gemini (`gemini-3.8-flash`, plano gratuito na fase de testes, opcional) | Lê imagem e texto juntos para tipo, fronteira e campos; sem chave ou em falha, usa a leitura local |
 | Documentos fiscais | lxml, validação XSD | Leitores próprios de NFS-e, NF-e, NFC-e e CT-e direto do XML |
 | Banco | SQLite (FTS5) ou Postgres no Supabase (tsvector) | Mesmo código para os dois; busca de texto nos dois |
 | Arquivos | Disco local ou Supabase Storage | Imagens das páginas e originais |

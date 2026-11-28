@@ -8,7 +8,7 @@ from pathlib import Path
 os.environ["CONCILIA_DADOS"] = tempfile.mkdtemp(prefix="concilia-teste-")
 os.environ["CONCILIA_SEGREDO"] = "segredo-de-teste"
 # Testes sempre usam a leitura local. Um espaço (e não texto vazio) impede o .env de preencher a chave.
-for _p in ("GEMINI", "GROQ", "MISTRAL", "CEREBRAS", "OPENROUTER"):
+for _p in ("GEMINI", "MISTRAL", "OPENROUTER"):
     os.environ[f"{_p}_API_KEY"] = " "
 for _v in ("CONCILIA_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "CONCILIA_IA_ORDEM"):
     os.environ[_v] = " "

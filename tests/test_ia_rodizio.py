@@ -31,8 +31,8 @@ SCHEMA = {"type": "object", "properties": {"tipo": {"type": "string"}}, "require
 def chaves(monkeypatch):
     ia._situacao.clear()
     monkeypatch.setenv("GEMINI_API_KEY", "g1,g2")
-    monkeypatch.setenv("GROQ_API_KEY", "q1")
-    monkeypatch.setenv("CONCILIA_IA_ORDEM", "gemini,groq")
+    monkeypatch.setenv("MISTRAL_API_KEY", "q1")
+    monkeypatch.setenv("CONCILIA_IA_ORDEM", "gemini,mistral")
     yield
     ia._situacao.clear()
 
@@ -49,15 +49,15 @@ def test_troca_de_ia_quando_acaba_a_cota(chaves, monkeypatch):
 
     monkeypatch.setattr(httpx, "post", post)
     dados, provedor = ia.gerar_json("prompt", SCHEMA, "aW1n")
-    assert (dados, provedor) == ({"tipo": "Nota fiscal"}, "groq")
+    assert (dados, provedor) == ({"tipo": "Nota fiscal"}, "mistral")
     assert chamadas == ["g1", "g2", "Bearer q1"]
-    # As duas chaves do Gemini ficam em pausa (cota do dia): o próximo pedido vai direto ao Groq.
+    # As duas chaves do Gemini ficam em pausa (cota do dia): o próximo pedido vai direto à Mistral.
     chamadas.clear()
-    assert ia.gerar_json("prompt", SCHEMA)[1] == "groq"
+    assert ia.gerar_json("prompt", SCHEMA)[1] == "mistral"
     assert chamadas == ["Bearer q1"]
     situacao = {v["id"]: v for v in ia.estado()}
     assert not situacao["gemini#1"]["disponivel"] and situacao["gemini#1"]["motivo"] == "cota do dia esgotada"
-    assert situacao["groq#1"]["disponivel"] and situacao["groq#1"]["sucessos"] == 2
+    assert situacao["mistral#1"]["disponivel"] and situacao["mistral#1"]["sucessos"] == 2
 
 
 def test_primeira_ia_responde_e_schema_do_gemini(chaves, monkeypatch):
