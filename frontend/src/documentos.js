@@ -26,6 +26,7 @@ export const DUVIDA = {
   tipo: (p) => (p.tipo === 'Não identificado' ? 'Que documento é este?' : `É mesmo ${curto(p.tipo).toLowerCase()}?`),
   fronteira: () => 'Onde este documento começa?',
   integridade: (p) => resumoProblema(p.motivo),
+  conferencia: (p) => (p.motivo || 'Conta da nota não fecha').split(':')[0],
 }
 
 // "Página repetida: a página 4 de 9 aparece 2 vezes (...)" -> "Página 4 de 9 repetida"

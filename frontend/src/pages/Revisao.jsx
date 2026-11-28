@@ -29,7 +29,7 @@ const SUBTIPO_DO_TIPO = {
 function prioridade(item) {
   if (item.tipoItem === 'divergencia') return { critica: 0, alta: 1, media: 2 }[item.severidade] ?? 2
   if (soSubtipo(item)) return 7
-  return { integridade: 3, fronteira: 4 }[item.duvida] ?? 5
+  return { conferencia: 1, integridade: 3, fronteira: 4 }[item.duvida] ?? 5
 }
 
 // Monta a pergunta de cada item: título, aviso, páginas em destaque, respostas e um rodapé explicando.
@@ -69,6 +69,24 @@ function pergunta(item, tipos, rotulos = {}) {
   const base = {
     titulo: nomeDocumento(item),
     meta: `${pags.length} página${pags.length === 1 ? '' : 's'} · envio #${item.envio_id} · confiança ${item.conf}%`,
+  }
+  if (item.duvida === 'conferencia') {
+    // DANFE cuja conta não fecha (itens, totais, parcelas, ICMS, CNPJ, chave, datas): app/danfe.py.
+    const problemas = item.sinais || []
+    const [titulo, ...resto] = (problemas[0] || item.motivo || '').split(': ')
+    return {
+      ...base,
+      aviso: [titulo || 'Conta da nota não fecha', resto.join(': ')],
+      destaque: [item.pag_ini, Math.min(item.pag_ini + 1, item.pag_fim)].filter((n, i, a) => a.indexOf(n) === i),
+      legendas: ['Primeira página', 'Segunda página'],
+      rodape: problemas.length > 1
+        ? <>Outros problemas nesta nota: {problemas.slice(1).map((p) => p.split(': ')[0]).join(' · ')}</>
+        : 'As contas da nota foram refeitas pela Concilia. Aceite só se a nota estiver certa assim.',
+      respostas: [
+        { rotulo: 'Aceitar mesmo assim', acao: { acao: 'confirmar' }, principal: true },
+        { rotulo: 'Pedir nota corrigida', acao: { acao: 'pedir' } },
+      ],
+    }
   }
   if (item.duvida === 'integridade') {
     const problemas = (item.sinais || []).filter((s) => /^(Página repetida|Documento incompleto|Página escaneada)/.test(s))
@@ -351,9 +369,10 @@ export default function Revisao({ ws, perfil, aoMudar }) {
   const leitura = (x) => x.tipoItem === 'documento' && !soSubtipo(x)
   const resumo = [
     ['Nota diferente do contrato', contar((x) => x.tipoItem === 'divergencia')],
+    ['DANFE com conta que não fecha', contar((x) => leitura(x) && x.duvida === 'conferencia')],
     ['Páginas repetidas ou faltando', contar((x) => leitura(x) && x.duvida === 'integridade')],
     ['Onde começa o documento', contar((x) => leitura(x) && x.duvida === 'fronteira')],
-    ['Leitura com dúvida', contar((x) => leitura(x) && !['integridade', 'fronteira'].includes(x.duvida))],
+    ['Leitura com dúvida', contar((x) => leitura(x) && !['conferencia', 'integridade', 'fronteira'].includes(x.duvida))],
     ['Subtipo a confirmar', contar(soSubtipo)],
   ]
 
