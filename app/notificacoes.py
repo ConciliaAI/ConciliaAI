@@ -43,8 +43,8 @@ def listar(ws: str, limite: int = 30) -> dict:
         vagas = ia.estado()
         if vagas and not any(v["disponivel"] for v in vagas):
             itens.append({"id": "ia-pausa", "tipo": "ia", "severidade": "info",
-                          "titulo": "Todas as IAs estão em pausa",
-                          "mensagem": "As páginas estão sendo lidas pelo OCR local até alguma IA voltar.",
+                          "titulo": "IA em pausa",
+                          "mensagem": "As páginas estão sendo lidas pelo OCR local até a IA voltar.",
                           "quando": None, "link": "#config"})
     itens.sort(key=lambda i: i["quando"] or "", reverse=True)  # mais recentes primeiro...
     itens.sort(key=lambda i: SEVERIDADE.get(i["severidade"], 9))  # ...dentro de cada gravidade

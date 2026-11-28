@@ -225,7 +225,7 @@ def analisar_ia(png: str, texto: str, tipos: list[dict], anterior: dict | None) 
     nomes = [t["nome"] for t in tipos]
     dados, provedor = ia.gerar_json(_prompt_pagina(texto, nomes, anterior), _schema(nomes), _imagem_b64(png))
     p = ia.PROVEDORES[provedor]
-    return _resultado_ia(dados, anterior, nomes, provedor, p["rotulo"] + (" (imagem + texto)" if p["visao"] else " (texto)"))
+    return _resultado_ia(dados, anterior, nomes, provedor, "IA" + (" (imagem + texto)" if p["visao"] else " (texto)"))
 
 
 def _analisar_com_ia(png, texto, tipos, anterior):
@@ -234,9 +234,9 @@ def _analisar_com_ia(png, texto, tipos, anterior):
     try:
         return analisar_ia(png, texto, tipos, anterior), None
     except ia.SemIA as e:
-        return None, f"Nenhuma IA disponível agora ({e}); usada a leitura local"
+        return None, "IA indisponível agora; usada a leitura local"
     except Exception as e:  # resposta fora do esperado
-        return None, f"A IA não concluiu ({e}); usada a leitura local"
+        return None, "A IA não concluiu; usada a leitura local"
 
 
 def analisar(png, texto, tipos, anterior, exemplos, usar_claude: bool) -> dict:
