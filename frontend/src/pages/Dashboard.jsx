@@ -145,6 +145,18 @@ export default function Dashboard({ ws, perfil, aoMudar }) {
   const aguardando = resumo.notas - resumo.conciliadas - resumo.divergentes - resumo.rejeitadas
   const tipos = visao.tipos.filter((t) => t.tipo !== 'Não identificado').slice(0, 4)
   const documentosVisiveis = documentos.filter((d) => (!filtro || d.status === filtro) && (!tipoPasta || d.tipo === tipoPasta))
+  // "Precisam de você" = o mesmo que o menu Revisão humana: dúvidas da leitura + divergências abertas das notas.
+  const precisam = (visao.revisao || 0) + (resumo.div_abertas || 0)
+  const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`
+  const detalhePrecisam = precisam === 0 ? 'Revisão humana'
+    : [visao.revisao && plural(visao.revisao, 'dúvida da leitura', 'dúvidas da leitura'),
+       resumo.div_abertas && plural(resumo.div_abertas, 'divergência', 'divergências')].filter(Boolean).join(' · ')
+  const itensRevisao = [
+    ...pendencias.map((p) => ({ chave: `doc-${p.id}`, alerta: p.duvida === 'integridade',
+                                titulo: DUVIDA[p.duvida]?.(p) || p.motivo || 'Leitura com dúvida', sub: nomeDocumento(p) })),
+    ...(resumo.alertas || []).map((d) => ({ chave: `div-${d.id}`, alerta: d.severidade === 'critica' || d.severidade === 'alta',
+                                            titulo: d.titulo, sub: `NFS-e nº ${d.numero} · ${d.nome_prestador || ''}` })),
+  ]
 
   function abrirPasta(tipo) {
     setTipoPasta(tipo)
@@ -190,8 +202,8 @@ export default function Dashboard({ ws, perfil, aoMudar }) {
 
       <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Indicador destaque titulo="Páginas lidas" valor={visao.paginas} detalhe={`${visao.documentos} documentos separados`} href="#documentos" />
-        <Indicador titulo="Precisam de você" valor={visao.revisao}
-                   detalhe={<span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-ambar" />Revisão humana</span>}
+        <Indicador titulo="Precisam de você" valor={precisam}
+                   detalhe={<span className="flex items-center gap-1.5"><span className="size-2 shrink-0 rounded-full bg-ambar" /><span className="truncate">{detalhePrecisam}</span></span>}
                    cor="text-ambar-texto" href="#revisao" />
         <Indicador titulo="Notas conferidas" valor={resumo.notas} href="#relatorios"
                    detalhe={aguardando > 0 ? `${aguardando} aguardando a leitura dos contratos` : `${resumo.conciliadas} sem divergência`} />
@@ -313,22 +325,22 @@ export default function Dashboard({ ws, perfil, aoMudar }) {
 
         <aside className="flex flex-col gap-3 rounded-2xl bg-noite px-4 pt-4 pb-5 text-white">
           <h2 className="flex h-8 items-center gap-2 text-lg font-bold">Precisam de você
-            {pendencias.length > 0 && <span className="rounded-full bg-ambar px-2 text-xs font-bold text-[#3D2C00]">{pendencias.length}</span>}
+            {precisam > 0 && <span className="rounded-full bg-ambar px-2 text-xs font-bold text-[#3D2C00]">{precisam}</span>}
           </h2>
-          {pendencias.length === 0 && <p className="text-sm text-white/65">Nada pendente. A IA não teve dúvida nos últimos envios.</p>}
-          {pendencias.slice(0, 3).map((p) => (
-            <div key={p.id} className="grid min-h-20 content-center gap-1 rounded-xl bg-white/8 px-4 py-3">
+          {precisam === 0 && <p className="text-sm text-white/65">Nada pendente. Nenhuma dúvida da leitura e nenhuma nota com divergência.</p>}
+          {itensRevisao.slice(0, 3).map((i) => (
+            <div key={i.chave} className="grid min-h-20 content-center gap-1 rounded-xl bg-white/8 px-4 py-3">
               <div className="flex items-start justify-between gap-2">
                 <p className="flex items-center gap-2 text-sm font-semibold">
-                  <span className={`size-2 shrink-0 rounded-full ${p.duvida === 'integridade' ? 'bg-erro' : 'bg-ambar'}`} />
-                  <span className="line-clamp-2">{DUVIDA[p.duvida]?.(p) || p.motivo || 'Leitura com dúvida'}</span>
+                  <span className={`size-2 shrink-0 rounded-full ${i.alerta ? 'bg-erro' : 'bg-ambar'}`} />
+                  <span className="line-clamp-2">{i.titulo}</span>
                 </p>
                 <a href="#revisao" className="rounded-full bg-confere px-3 py-1 text-xs font-bold hover:bg-[#2559e0]">Revisar</a>
               </div>
-              <p className="truncate text-xs text-white/60">{nomeDocumento(p)}</p>
+              <p className="truncate text-xs text-white/60">{i.sub}</p>
             </div>
           ))}
-          {pendencias.length > 0 && (
+          {precisam > 0 && (
             <a href="#revisao" className="mt-auto pt-1 text-sm font-bold text-[#8CB3FF] hover:underline">Abrir revisão humana →</a>
           )}
         </aside>
