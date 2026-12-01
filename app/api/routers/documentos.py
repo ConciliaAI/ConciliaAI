@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from ...services import documento_service
 from ...services.common import SEM_CACHE
 from ..dependencies import exigir_perfil, usuario_autenticado
+from ..schemas.common import RevelarOriginalRequest
 
 router = APIRouter(tags=["Documentos e Páginas"])
 
@@ -38,9 +39,9 @@ def excluir_documento(did: int, u: dict = Depends(exigir_perfil("revisor"))):
 
 
 @router.post("/api/docs/{did:int}/revelar")
-def revelar(did: int, corpo: dict, u: dict = Depends(usuario_autenticado)):
+def revelar(did: int, corpo: RevelarOriginalRequest, u: dict = Depends(usuario_autenticado)):
     return JSONResponse(
-        documento_service.revelar_documento(u, did, corpo.get("motivo")),
+        documento_service.revelar_documento(u, did, corpo.motivo),
         headers=SEM_CACHE,
     )
 

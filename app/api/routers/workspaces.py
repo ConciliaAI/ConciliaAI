@@ -5,14 +5,15 @@ from fastapi import APIRouter, Depends
 
 from ...services import workspace_service
 from ..dependencies import exigir_perfil
+from ..schemas.workspaces import CriarClienteRequest, NovoTipoRequest, SalvarConfigRequest
 
 router = APIRouter(tags=["Workspaces e Configurações"])
 
 
 @router.post("/api/clientes")
-def cadastrar_cliente(corpo: dict, u: dict = Depends(exigir_perfil("admin"))):
+def cadastrar_cliente(corpo: CriarClienteRequest, u: dict = Depends(exigir_perfil("admin"))):
     """Novo workspace (um cliente da empresa) dentro da conta de quem pediu."""
-    return workspace_service.cadastrar_cliente(u["conta_id"], corpo)
+    return workspace_service.cadastrar_cliente(u["conta_id"], corpo.model_dump(exclude_unset=True))
 
 
 @router.get("/api/ws/{ws}/resumo")
@@ -44,10 +45,10 @@ def ler_config(ws: str):
 
 
 @router.post("/api/ws/{ws}/config")
-def salvar_config(ws: str, corpo: dict, _: dict = Depends(exigir_perfil("admin"))):
-    return workspace_service.salvar_config(ws, corpo)
+def salvar_config(ws: str, corpo: SalvarConfigRequest, _: dict = Depends(exigir_perfil("admin"))):
+    return workspace_service.salvar_config(ws, corpo.model_dump(exclude_unset=True))
 
 
 @router.post("/api/ws/{ws}/tipos")
-def novo_tipo(ws: str, corpo: dict, _: dict = Depends(exigir_perfil("admin"))):
-    return workspace_service.criar_tipo_documento(ws, corpo)
+def novo_tipo(ws: str, corpo: NovoTipoRequest, _: dict = Depends(exigir_perfil("admin"))):
+    return workspace_service.criar_tipo_documento(ws, corpo.model_dump(exclude_unset=True))

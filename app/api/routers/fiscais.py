@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from ...services import fiscal_service
 from ...services.common import SEM_CACHE
 from ..dependencies import usuario_autenticado
+from ..schemas.common import RevelarOriginalRequest
 
 router = APIRouter(tags=["Documentos Fiscais"])
 
@@ -24,10 +25,10 @@ def detalhar_documento_fiscal(fid: int):
 @router.post("/api/documentos-fiscais/{fid:int}/revelar")
 def revelar_documento_fiscal(
     fid: int,
-    corpo: dict,
+    corpo: RevelarOriginalRequest,
     u: dict = Depends(usuario_autenticado),
 ):
     return JSONResponse(
-        fiscal_service.revelar_documento_fiscal(u, fid, corpo.get("motivo")),
+        fiscal_service.revelar_documento_fiscal(u, fid, corpo.motivo),
         headers=SEM_CACHE,
     )

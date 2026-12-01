@@ -7,6 +7,8 @@ from fastapi.responses import Response
 from ...services import conciliacao_service
 from ...services.common import SEM_CACHE
 from ..dependencies import exigir_perfil, usuario_autenticado
+from ..schemas.common import RevelarOriginalRequest
+from ..schemas.conciliacao import DecisaoDivergenciaRequest, FornecedorUpsertRequest
 
 router = APIRouter(tags=["Conciliação"])
 
@@ -19,10 +21,10 @@ def divergencias(ws: str, status: str = "aberta"):
 @router.post("/api/divergencias/{did:int}/decisao")
 def decidir_divergencia(
     did: int,
-    corpo: dict,
+    corpo: DecisaoDivergenciaRequest,
     u: dict = Depends(exigir_perfil("revisor")),
 ):
-    return conciliacao_service.decidir_divergencia(u, did, corpo)
+    return conciliacao_service.decidir_divergencia(u, did, corpo.model_dump(exclude_unset=True))
 
 
 @router.post("/api/divergencias/{did:int}/aviso")
@@ -42,9 +44,9 @@ def nota(nid: int):
 
 
 @router.post("/api/notas/{nid:int}/xml")
-def nota_xml(nid: int, corpo: dict, u: dict = Depends(usuario_autenticado)):
+def nota_xml(nid: int, corpo: RevelarOriginalRequest, u: dict = Depends(usuario_autenticado)):
     """O XML é o original completo: exige revisor e motivo, e cada download fica registrado."""
-    xml, disposition = conciliacao_service.obter_xml_nota(u, nid, corpo.get("motivo"))
+    xml, disposition = conciliacao_service.obter_xml_nota(u, nid, corpo.motivo)
     return Response(
         xml,
         media_type="application/xml",
@@ -65,11 +67,11 @@ def fornecedores(ws: str):
 @router.post("/api/ws/{ws}/fornecedores")
 def cadastrar_fornecedor(
     ws: str,
-    corpo: dict,
+    corpo: FornecedorUpsertRequest,
     _: dict = Depends(exigir_perfil("revisor")),
 ):
     """Cadastro manual (ou edição) de um fornecedor do cliente. O CNPJ é a chave."""
-    return conciliacao_service.cadastrar_fornecedor(ws, corpo)
+    return conciliacao_service.cadastrar_fornecedor(ws, corpo.model_dump(exclude_unset=True))
 
 
 @router.post("/api/ws/{ws}/reconciliar")

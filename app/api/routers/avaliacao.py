@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from ...services import avaliacao_service
 from ..dependencies import exigir_perfil
+from ..schemas.avaliacao import NovaAvaliacaoRequest
 
 router = APIRouter(tags=["Avaliação e Demonstração"])
 
@@ -18,11 +19,15 @@ def enviar_exemplo(ws: str, u: dict = Depends(exigir_perfil("operador"))):
 @router.post("/api/ws/{ws}/avaliacao")
 def nova_avaliacao(
     ws: str,
-    corpo: dict | None = None,
+    corpo: NovaAvaliacaoRequest | None = None,
     u: dict = Depends(exigir_perfil("admin")),
 ):
     """Gera um lote sintético com gabarito e envia para medir o acerto da IA."""
-    return avaliacao_service.nova_avaliacao(ws, u, corpo)
+    return avaliacao_service.nova_avaliacao(
+        ws,
+        u,
+        corpo.model_dump(exclude_unset=True) if corpo else None,
+    )
 
 
 @router.get("/api/ws/{ws}/avaliacoes")

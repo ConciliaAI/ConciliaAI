@@ -1,6 +1,19 @@
 """Pacote de domínio puro do Concilia AI (entidades, VOs, FSMs e regras de negócio)."""
 from __future__ import annotations
 
+from .contracts import (
+    AIProviderPort,
+    AchadoDivergencia,
+    ArquivoRecebido,
+    FileStoragePort,
+    IntegracaoAutenticada,
+    NotificationPort,
+    OCRPort,
+    ResultadoConciliacao,
+    ResultadoIngestao,
+    ResultadoSubtipo,
+    UsuarioAutenticado,
+)
 from .conciliacao import (
     MAPA_REGRAS_GABARITO,
     PALAVRAS_VAZIAS,
@@ -71,21 +84,31 @@ from .shared import (
 )
 
 __all__ = [
+    "AIProviderPort",
     "AcaoDivergencia",
     "AcaoDocumento",
+    "AchadoDivergencia",
+    "ArquivoRecebido",
     "DivergenciaStatus",
     "DocumentoStatus",
     "EnvioStatus",
+    "FileStoragePort",
     "HIERARQUIA_PERFIS",
+    "IntegracaoAutenticada",
     "MAPA_REGRAS_GABARITO",
     "MODELOS_FISCAIS_SUPORTADOS",
     "NOMES_PERFIS",
+    "NotificationPort",
+    "OCRPort",
     "PALAVRAS_VAZIAS",
     "PerfilUsuario",
     "REGRAS",
     "REGRAS_DANFE",
     "ROTULOS_SUBTIPOS",
     "ReservaIdempotenciaStatus",
+    "ResultadoConciliacao",
+    "ResultadoIngestao",
+    "ResultadoSubtipo",
     "SINAIS",
     "SUBTIPOS",
     "TIPOS_FISCAIS",
@@ -95,6 +118,7 @@ __all__ = [
     "TIPO_NFE",
     "TIPO_NOTA",
     "TRANSICOES_ENVIO",
+    "UsuarioAutenticado",
     "aditivos_do_contrato",
     "avaliar_nota",
     "chave_nome",

@@ -15,6 +15,11 @@ from starlette.concurrency import run_in_threadpool
 import anyio
 
 from .. import config, db, pipeline
+from ..api.schemas.integracoes import (
+    ErpEnvioDetalheResponse,
+    ErpEnviosListaResponse,
+    ErpResultadosResponse,
+)
 from ..core.errors import ErrorCode
 from ..services.common import verificar_limite_documentos
 from .auth import autorizar_integracao
@@ -288,7 +293,7 @@ async def receber_documentos(
         raise
 
 
-@router.get("/documents")
+@router.get("/documents", response_model=ErpEnviosListaResponse)
 def listar_envios(
     request: Request,
     limit: int = Query(50, ge=1, le=100),
@@ -312,7 +317,7 @@ def listar_envios(
     return {"items": envios, "limit": limit, "offset": offset, "total": total}
 
 
-@router.get("/documents/{envio_id}")
+@router.get("/documents/{envio_id}", response_model=ErpEnvioDetalheResponse)
 def consultar_envio(
     request: Request,
     envio_id: int,
@@ -339,7 +344,7 @@ def consultar_envio(
     return envio
 
 
-@router.get("/documents/{envio_id}/results")
+@router.get("/documents/{envio_id}/results", response_model=ErpResultadosResponse)
 def consultar_resultados(
     request: Request,
     envio_id: int,

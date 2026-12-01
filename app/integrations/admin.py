@@ -5,6 +5,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
 
 from .. import auth, db
+from ..api.schemas.integracoes import (
+    CriarIntegracaoRequest,
+    DesbloquearRequisicaoRequest,
+    IntegracaoPublicaResponse,
+    RotacionarIntegracaoRequest,
+)
 from ..domain.estados import ReservaIdempotenciaStatus, pode_desbloquear_reserva
 from .security import gerar_token, hash_token
 
@@ -75,10 +81,10 @@ def _publica(registro):
 
 
 @router.post("")
-def criar(request: Request, corpo: dict):
+def criar(request: Request, corpo: CriarIntegracaoRequest):
     administrador = _administrador(request)
-    nome = corpo.get("nome")
-    ws = corpo.get("ws")
+    nome = corpo.nome
+    ws = corpo.ws
     if not isinstance(nome, str) or not nome.strip() or len(nome.strip()) > 120:
         raise HTTPException(400, "Informe um nome de integração de até 120 caracteres.")
     if not isinstance(ws, str) or not ws.strip():
@@ -86,8 +92,8 @@ def criar(request: Request, corpo: dict):
     if not db.q("SELECT id FROM workspaces WHERE id=? AND conta_id=?", (ws, administrador.get("conta_id")), um=True):
         raise HTTPException(404, "Workspace não encontrado.")
 
-    permissoes = _permissoes(corpo.get("permissoes"))
-    expira = _expiracao(corpo.get("expira_em"))
+    permissoes = _permissoes(corpo.permissoes)
+    expira = _expiracao(corpo.expira_em)
     token = gerar_token()
     prefixo = token[:12]
     agora = datetime.now(timezone.utc).isoformat()
@@ -106,7 +112,7 @@ def criar(request: Request, corpo: dict):
             "token": token, "aviso": "Guarde o token agora: ele não será exibido novamente."}
 
 
-@router.get("")
+@router.get("", response_model=list[IntegracaoPublicaResponse])
 def listar(request: Request):
     administrador = _administrador(request)
     registros = db.q("""SELECT i.* FROM integracoes i JOIN workspaces w ON w.id=i.ws
@@ -129,12 +135,17 @@ def detalhes(request: Request, integracao_id: int):
 
 
 @router.post("/{integracao_id}/rotacionar")
-def rotacionar(request: Request, integracao_id: int, corpo: dict | None = None):
+def rotacionar(
+    request: Request,
+    integracao_id: int,
+    corpo: RotacionarIntegracaoRequest | None = None,
+):
     administrador = _administrador(request)
     registro = db.q("SELECT * FROM integracoes WHERE id=?", (integracao_id,), um=True)
     if not registro:
         raise HTTPException(404, "Integração não encontrada.")
-    novo_expira = _expiracao((corpo or {}).get("expira_em")) if (corpo or {}).get("expira_em") else registro["expira_em"]
+    expira_req = corpo.expira_em if corpo else None
+    novo_expira = _expiracao(expira_req) if expira_req else registro["expira_em"]
     if novo_expira:
         try:
             atual = datetime.fromisoformat(novo_expira)
@@ -177,7 +188,10 @@ def listar_requisicoes(request: Request, integracao_id: int):
 
 @router.post("/{integracao_id}/requisicoes/{chave}/desbloquear")
 def desbloquear_requisicao(
-    request: Request, integracao_id: int, chave: str, corpo: dict | None = None
+    request: Request,
+    integracao_id: int,
+    chave: str,
+    corpo: DesbloquearRequisicaoRequest | None = None,
 ):
     """Libera apenas reserva indeterminada sem envio; nunca a execução ativa."""
     administrador = _administrador(request)

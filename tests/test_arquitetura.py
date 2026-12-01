@@ -155,3 +155,18 @@ def test_services_nao_acessam_membros_privados_de_conciliacao():
         for no in ast.walk(arvore):
             if isinstance(no, ast.Attribute) and isinstance(no.value, ast.Name) and no.value.id == "conciliacao":
                 assert not no.attr.startswith("_"), f"{caminho.name} acessou conciliacao.{no.attr}"
+
+
+def test_routers_e_admin_nao_usam_corpo_dict_sem_dto():
+    alvos = sorted(p for p in (RAIZ_APP / "api" / "routers").glob("*.py") if p.name != "__init__.py")
+    alvos.append(RAIZ_APP / "integrations" / "admin.py")
+    for caminho in alvos:
+        arvore = ast.parse(caminho.read_text(encoding="utf-8"))
+        for no in ast.walk(arvore):
+            if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for arg in no.args.args + no.args.kwonlyargs:
+                    if arg.arg == "corpo" and arg.annotation is not None:
+                        texto_anotacao = ast.unparse(arg.annotation)
+                        assert "dict" not in texto_anotacao.lower(), (
+                            f"{caminho.name}:{no.name} ainda usa {arg.arg}: {texto_anotacao}"
+                        )
