@@ -9,50 +9,19 @@ a página não vai para a IA: usa o motor local e segue para a revisão humana.
 """
 import json
 import re
-import unicodedata
 
 from . import config
-
-
-def norm(s: str) -> str:
-    s = unicodedata.normalize("NFKD", s or "")
-    return "".join(c for c in s if not unicodedata.combining(c)).lower()
-
-
-RE_CPF = re.compile(r"\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b")
-RE_PESSOA = re.compile(r"(?im)^\s*(?:nome(?: do colaborador| do empregado| do funcion[aá]rio)?|colaborador|empregado|funcion[aá]rio|trabalhador|paciente|favorecido)\s*[:\-]\s*([A-ZÀ-Ü][A-Za-zÀ-ü.' ]{3,60})")
-RE_EMPRESA_NOME = re.compile(r"(?i)\b(ME|LTDA|S\.?A\.?|EIRELI|EPP)\b")
-
-
-def chave_nome(s: str) -> str:
-    """Nome sem acento, pontuação e espaços: junta grafias diferentes (texto do PDF e do OCR)."""
-    return re.sub(r"[^a-z0-9]", "", norm(s or ""))
-RE_EMPRESA = re.compile(r"(?im)(?:empresa(?: contratada)?|empregador|raz[aã]o social|contratada)\s*[:\-]\s*([^\n]{3,70}?)(?:\s{2,}|\s+CNPJ|$)")
-RE_PAG = re.compile(r"(?i)\b(?:p[aá]gina|p[aá]g\.?|folha|fls?\.?)\s*(\d{1,3})\s*(?:de|/)\s*(\d{1,3})\b")
-
-
-def limpar_ocr(texto: str) -> str:
-    """O OCR às vezes troca espaço por ponto ("Pedro.Henrique", "ME.CNPJ")."""
-    t = re.sub(r"(?<=[A-Za-zÀ-ü])[.\-](?=[A-Za-zÀ-ü]{2})", " ", texto or "")
-    return re.sub(r"[ \t]*:[ \t.:;,]*", ": ", t)
-
-
-def extrair_basico(texto: str):
-    texto = limpar_ocr(texto)
-    cpf = RE_CPF.search(texto or "")
-    pes = RE_PESSOA.search(texto or "")
-    emp = RE_EMPRESA.search(texto or "")
-    pag = RE_PAG.search(texto or "")
-    return {
-        "cpf": cpf.group(1) if cpf else None,
-        "pessoa": " ".join(pes.group(1).split()).strip(" .") if pes else None,
-        "empresa": " ".join(emp.group(1).split()).strip(" .:;,-") if emp else None,
-        "pag": (int(pag.group(1)), int(pag.group(2))) if pag else None,
-    }
-
-
-def palavras(texto: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z]{4,}", norm(texto))}
+from .domain.documentos import (
+    RE_CPF,
+    RE_EMPRESA,
+    RE_EMPRESA_NOME,
+    RE_PAG,
+    RE_PESSOA,
+    extrair_basico,
+    limpar_ocr,
+    palavras_chave as palavras,
+)
+from .domain.shared import chave_nome, normalizar_texto as norm
 
 
 # ---------------------------------------------------------------- motor local

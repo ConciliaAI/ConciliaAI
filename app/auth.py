@@ -28,12 +28,15 @@ from .core.errors import (
     ErrorCode,
     RateLimitError,
 )
+from .domain.estados import (
+    HIERARQUIA_PERFIS as PERFIS,
+    NOMES_PERFIS as NOMES,
+    perfil_autorizado,
+)
 from .seed import CONTA_DEMO
 
 COOKIE = "concilia_sessao"
 DURACAO = 12 * 3600
-PERFIS = {"admin": 3, "revisor": 2, "operador": 1}
-NOMES = {"admin": "Administrador", "revisor": "Revisor", "operador": "Operador"}
 
 
 def _segredo() -> bytes:
@@ -215,6 +218,6 @@ def exigir(request: Request, perfil_minimo: str) -> dict:
     u = getattr(request.state, "usuario", None) or usuario_da_requisicao(request)
     if not u:
         raise AuthenticationError("Entre na sua conta para continuar.", code=ErrorCode.AUTH_REQUIRED)
-    if PERFIS.get(u["perfil"], 0) < PERFIS[perfil_minimo]:
+    if not perfil_autorizado(u["perfil"], perfil_minimo):
         raise AuthorizationError(f"Só {NOMES[perfil_minimo].lower()} ou acima pode fazer isso.", code=ErrorCode.AUTH_FORBIDDEN)
     return u

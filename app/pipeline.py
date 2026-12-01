@@ -9,7 +9,8 @@ import zipfile
 from pathlib import Path
 
 from . import analise, conciliacao, config, danfe, db, fiscal, ocr, originais, protecao_ia, roteador_fiscal
-from .classificacao_subtipos import identificar_subtipo, TIPO_COMPATIVEL
+from .domain.documentos import TIPO_COMPATIVEL, identificar_subtipo, verificar_integridade as integridade
+from .domain.estados import pode_retomar_envio
 from . import arquivos as armazenamento
 from .config import ENVIOS, PAGINAS
 
@@ -374,7 +375,7 @@ class Trabalhador(threading.Thread):
 def retomar_envio(eid, motivo="Retomado"):
     def _retomar(_conn):
         e = db.q("SELECT * FROM envios WHERE id=?", (eid,), um=True)
-        if not e or e["status"] not in ("falhou", "pausado"):
+        if not e or not pode_retomar_envio(e["status"]):
             return False
         if db.alterar(
             "UPDATE envios SET status='fila', retomadas=retomadas+1 WHERE id=? AND status IN ('falhou','pausado')",
@@ -388,46 +389,6 @@ def retomar_envio(eid, motivo="Retomado"):
 
 
 # ------------------------------------------------------------------ agrupamento
-def _chave_texto(texto: str) -> str:
-    return "".join(ch for ch in analise.norm(texto or "") if ch.isalnum())
-
-
-def integridade(pags: list[dict], todas: list[dict] | None = None) -> list[str]:
-    """Problemas do documento pela numeração ("3 de 9") e pelo texto: página repetida, páginas faltando,
-    página escaneada duas vezes. Lista vazia = documento inteiro."""
-    problemas = []
-    nums = [(p, analise.extrair_basico(p["texto"] or "")["pag"]) for p in pags]
-    com_num = [(p, k) for p, k in nums if k]
-    if com_num:
-        totais = [k[1] for _, k in com_num]
-        n = max(set(totais), key=totais.count)
-        vistos = {}
-        for p, (k, tot) in com_num:
-            if tot == n and 1 <= k <= n:
-                vistos.setdefault(k, []).append(p["n"])
-        for k, onde in sorted(vistos.items()):
-            if len(onde) > 1:
-                problemas.append(f"Página repetida: a página {k} de {n} aparece {len(onde)} vezes (págs. {', '.join(map(str, onde))} do lote)")
-        faltam = [k for k in range(1, n + 1) if k not in vistos]
-        sem_num = len(pags) - len(com_num)  # páginas ilegíveis podem ser justamente as que "faltam"
-        if faltam and len(faltam) > sem_num and len(com_num) >= max(2, len(pags) // 2):
-            lista = ", ".join(map(str, faltam[:6])) + ("…" if len(faltam) > 6 else "")
-            problemas.append(f"Documento incompleto: falta{'m' if len(faltam) > 1 else ''} a{'s' if len(faltam) > 1 else ''} página{'s' if len(faltam) > 1 else ''} {lista} de {n}")
-    # Mesma folha escaneada duas vezes (texto praticamente igual, sem depender da numeração).
-    chaves = {}
-    for p in (todas or pags):
-        c = _chave_texto(p["texto"])
-        if len(c) >= 200:
-            chaves.setdefault(c, []).append(p["n"])
-    meus = {p["n"] for p in pags}
-    for onde in chaves.values():
-        if len(onde) > 1 and meus & set(onde[1:]):
-            texto = f"Página escaneada duas vezes: o conteúdo das págs. {', '.join(map(str, onde))} do lote é igual"
-            if not any(texto[:40] in x or "Página repetida" in x for x in problemas):
-                problemas.append(texto)
-    return problemas
-
-
 def atualizar_subtipo(did: int, forcar: bool = False) -> dict | None:
     """Calcula o subtipo para o documento inteiro; preserva correção humana."""
     doc = db.q("SELECT envio_id, pag_ini, pag_fim, tipo, subtipo_manual FROM docs WHERE id=?",

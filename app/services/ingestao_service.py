@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .. import db, pipeline
 from ..core.errors import DomainValidationError, ResourceNotFoundError
+from ..domain.estados import pode_cancelar_envio
 from .common import cats_protegidas, doc_publico, obter_workspace, parse_json, verificar_limite_documentos
 from .runtime import acordar_trabalhador
 
@@ -82,7 +83,7 @@ def cancelar_envio(eid: int, nome_usuario: str) -> dict:
         e = db.q("SELECT * FROM envios WHERE id=?", (eid,), um=True)
         if not e:
             raise ResourceNotFoundError("Envio não encontrado")
-        if e["status"] not in ("fila", "processando", "pausado", "falhou"):
+        if not pode_cancelar_envio(e["status"]):
             raise DomainValidationError("Este envio já terminou e não pode ser cancelado.")
         if db.alterar(
             "UPDATE envios SET status='cancelado', terminado_em=? WHERE id=? AND status IN ('fila','processando','pausado','falhou')",

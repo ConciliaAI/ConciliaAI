@@ -111,3 +111,47 @@ def test_get_fornecedores_e_idempotente_sem_escrita_no_banco():
 
     doc_pos = db.q("SELECT dados FROM docs WHERE id=?", (did,), um=True)
     assert doc_pos["dados"] is None
+
+
+def test_domain_e_puro_sem_dependencias_externas_ou_de_infra():
+    pasta = RAIZ_APP / "domain"
+    arquivos = sorted(pasta.glob("*.py"))
+    assert len(arquivos) >= 6
+    proibidos_raiz = {"fastapi", "starlette", "sqlite3", "psycopg", "httpx", "PIL", "pymupdf", "fitz"}
+    proibidos_app = {
+        "api", "services", "db", "arquivos", "integrations", "ocr", "ia", "originais", "cofre", "config"
+    }
+    for caminho in arquivos:
+        arvore = ast.parse(caminho.read_text(encoding="utf-8"))
+        for no in ast.walk(arvore):
+            if isinstance(no, ast.Import):
+                for alias in no.names:
+                    partes = alias.name.split(".")
+                    assert partes[0] not in proibidos_raiz, f"{caminho.name} importou {alias.name}"
+                    if partes[0] == "app" and len(partes) > 1:
+                        assert partes[1] not in proibidos_app, f"{caminho.name} importou {alias.name}"
+            elif isinstance(no, ast.ImportFrom):
+                if no.level >= 2 and no.module:
+                    assert no.module.split(".")[0] not in proibidos_app, (
+                        f"{caminho.name} importou relativo {no.module}"
+                    )
+                    continue
+                if no.level == 1 and not no.module:
+                    for alias in no.names:
+                        assert alias.name not in proibidos_app, f"{caminho.name} importou .{alias.name}"
+                    continue
+                mod = no.module or ""
+                partes = mod.split(".")
+                assert partes[0] not in proibidos_raiz, f"{caminho.name} importou {mod}"
+                if partes[0] == "app" and len(partes) > 1:
+                    assert partes[1] not in proibidos_app, f"{caminho.name} importou {mod}"
+
+
+def test_services_nao_acessam_membros_privados_de_conciliacao():
+    pasta = RAIZ_APP / "services"
+    for caminho in sorted(pasta.glob("*.py")):
+        fonte = caminho.read_text(encoding="utf-8")
+        arvore = ast.parse(fonte)
+        for no in ast.walk(arvore):
+            if isinstance(no, ast.Attribute) and isinstance(no.value, ast.Name) and no.value.id == "conciliacao":
+                assert not no.attr.startswith("_"), f"{caminho.name} acessou conciliacao.{no.attr}"

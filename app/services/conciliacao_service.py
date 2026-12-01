@@ -3,7 +3,15 @@ from __future__ import annotations
 
 from .. import conciliacao, db, fiscal, originais
 from ..core.errors import DomainValidationError, ResourceNotFoundError
-from ..fiscal import brl, fmt_cnpj, fmt_data
+from ..domain.conciliacao import REGRAS, aditivos_do_contrato
+from ..domain.estados import validar_decisao_divergencia
+from ..domain.shared import (
+    cnpj_valido,
+    fmt_cnpj,
+    formatar_brl as brl,
+    formatar_data_br as fmt_data,
+    so_digitos,
+)
 from .common import (
     formatar_anexo,
     nota_publica,
@@ -29,7 +37,7 @@ def listar_divergencias(ws: str, status: str = "aberta") -> dict:
         args,
     )
     for d in itens:
-        d["titulo"] = conciliacao.REGRAS[d["regra"]][0]
+        d["titulo"] = REGRAS[d["regra"]][0]
         d["cnpj_fmt"] = fmt_cnpj(d["cnpj_prestador"])
     contagem = {
         r["status"]: r["c"]
@@ -40,9 +48,7 @@ def listar_divergencias(ws: str, status: str = "aberta") -> dict:
 
 def decidir_divergencia(usuario: dict, did: int, corpo: dict) -> dict:
     acao = corpo.get("acao")
-    comentario = (corpo.get("comentario") or "").strip()
-    if acao == "rejeitar" and len(comentario) < 3:
-        raise DomainValidationError("Escreva o motivo da rejeição. Ele vai para o relatório do fornecedor.")
+    _, comentario = validar_decisao_divergencia(acao, corpo.get("comentario"))
     r = conciliacao.decidir(did, acao, comentario, usuario["nome"])
     r["msg"] = {
         "aprovada": "Aprovada. A nota segue para pagamento.",
@@ -64,7 +70,7 @@ def gerar_aviso_fornecedor(usuario: dict, did: int) -> dict:
     )
     if not d:
         raise ResourceNotFoundError("Divergência não encontrada")
-    titulo = conciliacao.REGRAS[d["regra"]][0]
+    titulo = REGRAS[d["regra"]][0]
     nome = d["forn_nome"] or d["nome_prestador"] or "fornecedor"
     assunto = f"Nota fiscal {d['numero']}: {titulo.lower()} ({d['cliente']})"
     linhas = [
@@ -131,13 +137,13 @@ def detalhar_nota(nid: int) -> dict:
     out["aditivos"] = []
     if out["contrato"]:
         out["contrato"]["cnpj_fmt"] = fmt_cnpj(out["contrato"]["cnpj_prestador"])
-        out["aditivos"] = conciliacao._aditivos_do_contrato(
+        out["aditivos"] = aditivos_do_contrato(
             out["contrato"],
             db.q("SELECT * FROM aditivos WHERE ws=?", (n["ws"],)),
         )
     out["divergencias"] = db.q("SELECT * FROM divergencias WHERE nota_id=? ORDER BY id", (nid,))
     for d in out["divergencias"]:
-        d["titulo"] = conciliacao.REGRAS[d["regra"]][0]
+        d["titulo"] = REGRAS[d["regra"]][0]
     return out
 
 
@@ -163,7 +169,7 @@ def listar_contratos(ws: str) -> dict:
     )
     for c in itens:
         c["cnpj_fmt"] = fmt_cnpj(c["cnpj_prestador"])
-        c["aditivos"] = conciliacao._aditivos_do_contrato(c, aditivos)
+        c["aditivos"] = aditivos_do_contrato(c, aditivos)
     soltos = [a for a in aditivos if not any(a in c["aditivos"] for c in itens)]
     return {"contratos": itens, "aditivos_sem_contrato": soltos}
 
@@ -202,8 +208,8 @@ def listar_fornecedores(ws: str) -> list[dict]:
 
 def cadastrar_fornecedor(ws: str, corpo: dict) -> dict:
     obter_workspace(ws)
-    cnpj = fiscal.so_digitos(corpo.get("cnpj"))
-    if not fiscal.cnpj_valido(cnpj):
+    cnpj = so_digitos(corpo.get("cnpj"))
+    if not cnpj_valido(cnpj):
         raise DomainValidationError("CNPJ inválido. Confira os 14 números.")
     nome = (corpo.get("nome") or "").strip()
     if len(nome) < 2:

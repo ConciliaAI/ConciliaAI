@@ -6,7 +6,6 @@ import re
 from urllib.parse import quote
 
 from .. import anonimizar, auth, config, db, originais
-from ..classificacao_subtipos import ROTULOS_SUBTIPOS
 from ..core.errors import (
     AuthenticationError,
     AuthorizationError,
@@ -14,7 +13,9 @@ from ..core.errors import (
     ErrorCode,
     ResourceNotFoundError,
 )
-from ..fiscal import fmt_cnpj
+from ..domain.documentos import ROTULOS_SUBTIPOS
+from ..domain.estados import HIERARQUIA_PERFIS, NOMES_PERFIS, perfil_autorizado
+from ..domain.shared import fmt_cnpj
 
 SEM_CACHE = {"Cache-Control": "no-store"}
 REVELAR_MINUTOS = 30  # depois de pedir com motivo, o revisor vê as imagens sem máscara por este tempo
@@ -47,9 +48,9 @@ def exigir_dono_workspace(ws: str, conta_id: str) -> None:
 def exigir_perfil_usuario(usuario: dict | None, perfil_minimo: str) -> dict:
     if not usuario:
         raise AuthenticationError("Entre na sua conta para continuar.", code=ErrorCode.AUTH_REQUIRED)
-    if auth.PERFIS.get(usuario.get("perfil"), 0) < auth.PERFIS[perfil_minimo]:
+    if not perfil_autorizado(usuario.get("perfil"), perfil_minimo):
         raise AuthorizationError(
-            f"Só {auth.NOMES[perfil_minimo].lower()} ou acima pode fazer isso.",
+            f"Só {NOMES_PERFIS[perfil_minimo].lower()} ou acima pode fazer isso.",
             code=ErrorCode.AUTH_FORBIDDEN,
         )
     return usuario

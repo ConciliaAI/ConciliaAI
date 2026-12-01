@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree as ET
 
 from .core.errors import DomainValidationError, ErrorCode
+from .domain.shared import status_chave_acesso
 
 MAX_XML_BYTES = 25 * 1024 * 1024
 
@@ -150,12 +151,4 @@ def identificador(inf, prefixo: str):
 
 
 def chave_status(chave: str | None, modelo: str):
-    if not chave or not re.fullmatch(r"\d{44}", chave):
-        return "ausente_ou_invalida"
-    if chave[20:22] != modelo:
-        return "modelo_divergente"
-    nums = [int(i) for i in chave[:43]][::-1]
-    dv = (11 - sum(n * ((i % 8) + 2) for i, n in enumerate(nums)) % 11) % 11
-    if dv >= 10:
-        dv = 0
-    return "valida" if dv == int(chave[-1]) else "digito_verificador_invalido"
+    return status_chave_acesso(chave, modelo)

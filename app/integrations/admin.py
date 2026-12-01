@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
 
 from .. import auth, db
+from ..domain.estados import ReservaIdempotenciaStatus, pode_desbloquear_reserva
 from .security import gerar_token, hash_token
 
 
@@ -201,14 +202,13 @@ def desbloquear_requisicao(
                 409,
                 "A reserva possui envio associado. Verifique esse envio; a chave não pode ser liberada automaticamente.",
             )
-        if reserva["status"] == "indeterminado":
-            acao = "idempotencia_desbloqueada_sem_envio"
-        else:
+        if not pode_desbloquear_reserva(reserva["status"], reserva["envio_id"]):
             raise HTTPException(
                 409,
                 "Reserva em processamento não pode ser desbloqueada por esta API. "
                 "Finalize ou interrompa o worker, investigue a operação e faça a reconciliação administrativa.",
             )
+        acao = "idempotencia_desbloqueada_sem_envio"
         conn.execute(
             "DELETE FROM integracao_requisicoes WHERE integracao_id=? AND chave=?",
             (integracao_id, chave),

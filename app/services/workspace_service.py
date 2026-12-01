@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 
-from .. import analise, conciliacao, config, db, fiscal, ia, notificacoes, seed
+from .. import conciliacao, config, db, ia, notificacoes, seed
 from ..core.errors import DomainValidationError
+from ..domain.conciliacao import REGRAS
+from ..domain.shared import cnpj_valido, normalizar_texto, so_digitos
 from .common import obter_workspace
 
 
@@ -12,8 +14,8 @@ def cadastrar_cliente(conta_id: str, corpo: dict) -> dict:
     nome = (corpo.get("nome") or "").strip()
     if len(nome) < 2:
         raise DomainValidationError("Informe o nome da empresa.")
-    cnpj = fiscal.so_digitos(corpo.get("cnpj")) or None
-    if cnpj and not fiscal.cnpj_valido(cnpj):
+    cnpj = so_digitos(corpo.get("cnpj")) or None
+    if cnpj and not cnpj_valido(cnpj):
         raise DomainValidationError("CNPJ inválido. Confira os 14 números ou deixe em branco.")
     if cnpj and db.q("SELECT 1 FROM workspaces WHERE cnpj=? AND conta_id=?", (cnpj, conta_id)):
         raise DomainValidationError("Já existe um workspace com esse CNPJ.")
@@ -45,7 +47,7 @@ def obter_resumo(ws: str) -> dict:
         (ws,),
     )
     for d in abertas:
-        d["titulo"] = conciliacao.REGRAS[d["regra"]][0]
+        d["titulo"] = REGRAS[d["regra"]][0]
     pend = conta("SELECT COUNT(*) c FROM docs WHERE ws=? AND status='revisao'")
     ativo = db.q(
         "SELECT * FROM envios WHERE ws=? AND status IN ('fila','processando','pausado','falhou') ORDER BY id DESC LIMIT 1",
@@ -149,8 +151,8 @@ def criar_tipo_documento(ws: str, corpo: dict) -> dict:
         raise DomainValidationError("Dê um nome ao tipo de documento.")
     if db.q("SELECT 1 FROM tipos WHERE ws=? AND lower(nome)=lower(?)", (ws, nome)):
         raise DomainValidationError("Esse tipo já existe neste cliente.")
-    titulos = [analise.norm(t.strip()) for t in (corpo.get("titulos") or "").split(",") if t.strip()]
-    palavras = [analise.norm(t.strip()) for t in (corpo.get("palavras") or "").split(",") if t.strip()]
+    titulos = [normalizar_texto(t.strip()) for t in (corpo.get("titulos") or "").split(",") if t.strip()]
+    palavras = [normalizar_texto(t.strip()) for t in (corpo.get("palavras") or "").split(",") if t.strip()]
     if not titulos and not palavras:
         raise DomainValidationError("Informe pelo menos um título ou palavra típica do documento.")
     db.x(

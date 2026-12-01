@@ -4,14 +4,14 @@ from __future__ import annotations
 import json
 
 from .. import db, originais
-from ..core.errors import DomainValidationError, ResourceNotFoundError
+from ..core.errors import ResourceNotFoundError
+from ..domain.fiscal import validar_modelo_fiscal
 from .common import fiscal_publico, obter_workspace, registrar_acesso_original
 
 
 def listar_documentos_fiscais(ws: str, modelo: str = "") -> list[dict]:
     obter_workspace(ws)
-    if modelo and modelo not in ("55", "65", "57"):
-        raise DomainValidationError("Modelo fiscal não suportado")
+    modelo = validar_modelo_fiscal(modelo)
     sql = (
         """SELECT id, ws, envio_id, nome_arquivo, sha256, modelo, tipo,
                   versao, numero, chave, emissao, emissor, destinatario, criado_em

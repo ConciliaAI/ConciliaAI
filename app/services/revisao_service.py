@@ -5,8 +5,8 @@ import io
 import json
 
 from .. import analise, arquivos as armazenamento, conciliacao, danfe, db, originais, pipeline, protecao_ia
-from ..classificacao_subtipos import ROTULOS_SUBTIPOS, SUBTIPOS
 from ..core.errors import DomainValidationError
+from ..domain.documentos import ROTULOS_SUBTIPOS, SUBTIPOS
 from .common import cats_protegidas, conhecidos_do_doc, doc_publico, obter_doc, parse_json
 
 

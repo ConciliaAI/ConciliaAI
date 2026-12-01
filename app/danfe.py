@@ -13,23 +13,8 @@ import re
 from statistics import median
 
 from . import db, fiscal, originais
-from .analise import norm
-
-TIPO_NFE = "Nota fiscal de produto (NF-e)"
-
-REGRAS = {
-    "CNPJ_INVALIDO": ("CNPJ do emitente inválido", "critica"),
-    "CHAVE_INVALIDA": ("Chave de acesso inválida", "alta"),
-    "CHAVE_DIVERGENTE": ("Chave de acesso não corresponde à nota", "alta"),
-    "TOTAL_NOTA": ("Total da nota não fecha", "alta"),
-    "SOMA_ITENS": ("Soma dos itens diferente do total dos produtos", "alta"),
-    "ITEM_CALCULO": ("Item com quantidade × preço errado", "alta"),
-    "FATURAS": ("Parcelas não somam o total da nota", "media"),
-    "ICMS": ("ICMS não confere", "media"),
-    "DATAS": ("Datas inconsistentes", "media"),
-    "NOTA_DUPLICADA": ("Nota enviada mais de uma vez", "alta"),
-    "LEITURA_INCOMPLETA": ("Conferência incompleta", "baixa"),
-}
+from .domain.fiscal import REGRAS_DANFE as REGRAS, TIPO_NFE
+from .domain.shared import dv_chave_acesso as dv_chave, normalizar_texto as norm
 
 # Rótulos das células (sem acento, minúsculos). O mais comprido ganha: "valor do icms subst" antes de "valor do icms".
 ROTULOS = {
@@ -63,15 +48,6 @@ RE_RECEBEMOS = re.compile(r"(?i)RECEBEMOS DE (.+?) OS PRODUTOS")
 
 
 # ------------------------------------------------------------------ utilidades
-def dv_chave(c43: str) -> str:
-    soma, p = 0, 2
-    for ch in reversed(c43):
-        soma += int(ch) * p
-        p = 2 if p == 9 else p + 1
-    r = soma % 11
-    return "0" if r < 2 else str(11 - r)
-
-
 def _num(s) -> float | None:
     m = RE_DINHEIRO.search(str(s or ""))
     if m:
