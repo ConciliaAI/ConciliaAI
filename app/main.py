@@ -42,28 +42,34 @@ MAX_MB = config.MAX_MB  # por arquivo (CONCILIA_MAX_MB no .env); lotes digitaliz
 MAX_BYTES = MAX_MB * 1024 * 1024
 PUBLICAS = {"/api/login", "/api/estado", "/api/sair", "/api/contas"}
 
-# De qual workspace é cada recurso pedido pelo caminho: o middleware confere se ele é da conta do usuário.
-_DONO = [
-    (re.compile(r"^/api/ws/([^/]+)"), None),
-    (re.compile(r"^/api/docs/(\d+)"), "SELECT ws FROM docs WHERE id=?"),
-    (re.compile(r"^/api/envios/(\d+)"), "SELECT ws FROM envios WHERE id=?"),
-    (re.compile(r"^/api/notas/(\d+)"), "SELECT ws FROM notas WHERE id=?"),
-    (re.compile(r"^/api/divergencias/(\d+)"), "SELECT ws FROM divergencias WHERE id=?"),
-    (re.compile(r"^/api/documentos-fiscais/(\d+)"), "SELECT ws FROM documentos_fiscais WHERE id=?"),
-    (re.compile(r"^/api/paginas/(\d+)"), "SELECT e.ws FROM paginas p JOIN envios e ON e.id=p.envio_id WHERE p.id=?"),
-    (re.compile(r"^/api/integracoes/(\d+)"), "SELECT ws FROM integracoes WHERE id=?"),
-]
+# Separação entre empresas: tudo é negado, menos o que está nestas duas listas.
+# 1. Rotas sem um recurso no caminho: cada uma usa a conta de quem entrou (e não o que vem no pedido).
+SEM_RECURSO = {"/api/usuarios", "/api/clientes", "/api/integracoes"}
+# 2. Recursos: de qual workspace é cada um. Um tipo novo de rota precisa entrar aqui; senão, responde 404.
+_DONO = {
+    "docs": "SELECT ws FROM docs WHERE id=?",
+    "envios": "SELECT ws FROM envios WHERE id=?",
+    "notas": "SELECT ws FROM notas WHERE id=?",
+    "divergencias": "SELECT ws FROM divergencias WHERE id=?",
+    "documentos-fiscais": "SELECT ws FROM documentos_fiscais WHERE id=?",
+    "paginas": "SELECT e.ws FROM paginas p JOIN envios e ON e.id=p.envio_id WHERE p.id=?",
+    "integracoes": "SELECT ws FROM integracoes WHERE id=?",
+}
+_RE_WS = re.compile(r"/api/ws/([^/]+)(?:/.*)?", re.S)
+# O número só é aceito na forma normal ("12"), para a conferência e a rota lerem sempre o mesmo registro.
+_RE_RECURSO = re.compile(r"/api/([a-z-]+)/([1-9][0-9]{0,17})(?:/.*)?", re.S)
 
 
 def _workspace_do_caminho(caminho: str) -> str | None:
-    for padrao, sql in _DONO:
-        m = padrao.match(caminho)
-        if m:
-            if sql is None:
-                return m.group(1)
-            r = db.q(sql, (int(m.group(1)),), um=True)
-            return r["ws"] if r else None
-    return None
+    """Workspace do recurso pedido. None = não reconhecido ou não existe: o acesso é negado."""
+    m = _RE_WS.fullmatch(caminho)
+    if m:
+        return m.group(1)
+    m = _RE_RECURSO.fullmatch(caminho)
+    if not m or m.group(1) not in _DONO:
+        return None
+    r = db.q(_DONO[m.group(1)], (int(m.group(2)),), um=True)
+    return r["ws"] if r else None
 
 
 def workspace_da_conta(ws: str, conta_id: str) -> bool:
@@ -87,19 +93,21 @@ app.include_router(erp_router)
 
 @app.middleware("http")
 async def exigir_login(request: Request, chamar):
-    if (request.url.path.startswith("/api/")
-            and request.url.path not in PUBLICAS
-            and not request.url.path.startswith("/api/erp/v1/")):
+    caminho = request.scope["path"]  # o mesmo texto, já decodificado, que escolhe a rota
+    if (caminho.startswith("/api/")
+            and caminho not in PUBLICAS
+            and not caminho.startswith("/api/erp/v1/")):
         u = auth.usuario_da_requisicao(request)
         conta = auth.conta_do_usuario(u["usuario"]) if u else None
         if not u or not conta:
             return JSONResponse({"detail": "Entre na sua conta para continuar."}, status_code=401)
         u = {**u, "conta_id": conta}
         request.state.usuario = u
-        # Isolamento entre empresas: workspace de outra conta responde como se não existisse.
-        ws = _workspace_do_caminho(request.url.path)
-        if ws and not workspace_da_conta(ws, conta):
-            return JSONResponse({"detail": "Não encontrado."}, status_code=404)
+        # Recurso de outra empresa responde igual a um que não existe.
+        if caminho not in SEM_RECURSO:
+            ws = _workspace_do_caminho(caminho)
+            if not ws or not workspace_da_conta(ws, conta):
+                return JSONResponse({"detail": "Não encontrado."}, status_code=404)
     return await chamar(request)
 
 
@@ -422,7 +430,7 @@ def envios(ws: str):
                    FROM envios e WHERE e.ws=? ORDER BY e.id DESC""", (ws,))
 
 
-@app.get("/api/envios/{eid}")
+@app.get("/api/envios/{eid:int}")
 def envio(eid: int):
     e = db.q("SELECT * FROM envios WHERE id=?", (eid,), um=True)
     if not e:
@@ -439,14 +447,14 @@ def envio(eid: int):
             "eventos": db.q("SELECT * FROM eventos WHERE envio_id=? ORDER BY id", (eid,))}
 
 
-@app.post("/api/envios/{eid}/pausar")
+@app.post("/api/envios/{eid:int}/pausar")
 def pausar(request: Request, eid: int):
     auth.exigir(request, "operador")
     db.x("UPDATE envios SET status='pausado' WHERE id=? AND status IN ('fila','processando')", (eid,))
     return {"ok": True}
 
 
-@app.post("/api/envios/{eid}/retomar")
+@app.post("/api/envios/{eid:int}/retomar")
 def retomar(request: Request, eid: int):
     u = auth.exigir(request, "operador")
     ok = pipeline.retomar_envio(eid, f"Retomado por {u['nome']}")
@@ -454,7 +462,7 @@ def retomar(request: Request, eid: int):
     return {"ok": ok}
 
 
-@app.post("/api/envios/{eid}/cancelar")
+@app.post("/api/envios/{eid:int}/cancelar")
 def cancelar(request: Request, eid: int):
     """Para a leitura de vez. As páginas já lidas ficam guardadas, mas o envio não vira documentos."""
     u = auth.exigir(request, "operador")
@@ -471,7 +479,7 @@ def cancelar(request: Request, eid: int):
     return {"ok": True}
 
 
-@app.post("/api/envios/{eid}/simular-falha")
+@app.post("/api/envios/{eid:int}/simular-falha")
 def simular_falha(request: Request, eid: int):
     auth.exigir(request, "operador")
     db.x("UPDATE envios SET falha_simulada=1 WHERE id=?", (eid,))
@@ -482,7 +490,7 @@ def simular_falha(request: Request, eid: int):
 REVELAR_MINUTOS = 30  # depois de pedir com motivo, o revisor vê as imagens sem máscara por este tempo
 
 
-@app.get("/api/paginas/{pid}/imagem")
+@app.get("/api/paginas/{pid:int}/imagem")
 def imagem(request: Request, pid: int, largura: int = 0, revelar: int = 0):
     p = db.q("SELECT p.*, e.ws FROM paginas p JOIN envios e ON e.id=p.envio_id WHERE p.id=?", (pid,), um=True)
     if not p:
@@ -548,7 +556,7 @@ def pendencias(ws: str):
             "limiar": int(db.get_config(ws)["limiar"])}
 
 
-@app.post("/api/docs/{did}/decisao")
+@app.post("/api/docs/{did:int}/decisao")
 def decisao(request: Request, did: int, corpo: dict):
     u = auth.exigir(request, "revisor")
     ws = _doc(did)["ws"]
@@ -697,7 +705,7 @@ def divergencias(ws: str, status: str = "aberta"):
     return {"divergencias": L, "contagem": contagem}
 
 
-@app.post("/api/divergencias/{did}/decisao")
+@app.post("/api/divergencias/{did:int}/decisao")
 def decidir_divergencia(request: Request, did: int, corpo: dict):
     u = auth.exigir(request, "revisor")
     acao = corpo.get("acao")
@@ -715,7 +723,7 @@ def decidir_divergencia(request: Request, did: int, corpo: dict):
     return r
 
 
-@app.post("/api/divergencias/{did}/aviso")
+@app.post("/api/divergencias/{did:int}/aviso")
 def avisar_fornecedor(request: Request, did: int):
     """Monta o aviso ao fornecedor com a divergência e registra que foi gerado (quem, quando, para quem)."""
     u = auth.exigir(request, "revisor")
@@ -755,7 +763,7 @@ def notas(ws: str):
     return [_nota_publica(n) for n in L]
 
 
-@app.get("/api/notas/{nid}")
+@app.get("/api/notas/{nid:int}")
 def nota(nid: int):
     n = db.q("SELECT * FROM notas WHERE id=?", (nid,), um=True)
     if not n:
@@ -773,7 +781,7 @@ def nota(nid: int):
     return out
 
 
-@app.post("/api/notas/{nid}/xml")
+@app.post("/api/notas/{nid:int}/xml")
 def nota_xml(request: Request, nid: int, corpo: dict):
     """O XML é o original completo: exige revisor e motivo, e cada download fica registrado."""
     n = db.q("SELECT id, ws, numero, xml, privado FROM notas WHERE id=?", (nid,), um=True)
@@ -888,7 +896,7 @@ def listar_documentos_fiscais(ws: str, modelo: str = ""):
     return db.q(sql, tuple(args))
 
 
-@app.get("/api/documentos-fiscais/{fid}")
+@app.get("/api/documentos-fiscais/{fid:int}")
 def detalhar_documento_fiscal(fid: int):
     d = db.q("SELECT * FROM documentos_fiscais WHERE id=?", (fid,), um=True)
     if not d:
@@ -900,7 +908,7 @@ def _fiscal_publico(d: dict, dados: dict) -> dict:
     return {**dados, **{k: d[k] for k in ("id", "envio_id", "nome_arquivo", "criado_em")}}
 
 
-@app.post("/api/documentos-fiscais/{fid}/revelar")
+@app.post("/api/documentos-fiscais/{fid:int}/revelar")
 def revelar_documento_fiscal(request: Request, fid: int, corpo: dict):
     d = db.q("SELECT * FROM documentos_fiscais WHERE id=?", (fid,), um=True)
     if not d:
@@ -923,7 +931,7 @@ def documentos(ws: str):
     return out
 
 
-@app.get("/api/docs/{did}")
+@app.get("/api/docs/{did:int}")
 def doc(did: int):
     d = _doc(did)
     cats = _cats(d["ws"])
@@ -938,7 +946,7 @@ def doc(did: int):
     return out
 
 
-@app.delete("/api/docs/{did}")
+@app.delete("/api/docs/{did:int}")
 def excluir_documento(request: Request, did: int):
     """Exclui o documento: some das telas, da busca e do ZIP; as imagens das páginas são apagadas do disco.
     As páginas ficam marcadas como 'excluida' para o documento não voltar se o envio for reagrupado."""
@@ -961,7 +969,7 @@ def excluir_documento(request: Request, did: int):
     return {"ok": True, "msg": f"{d['tipo']} excluído (páginas {d['pag_ini']}–{d['pag_fim']} do envio #{d['envio_id']})."}
 
 
-@app.post("/api/docs/{did}/revelar")
+@app.post("/api/docs/{did:int}/revelar")
 def revelar(request: Request, did: int, corpo: dict):
     d = db.q("SELECT * FROM docs WHERE id=?", (did,), um=True)
     if not d:
@@ -998,7 +1006,7 @@ def baixar_tudo(ws: str):
                     headers={"Content-Disposition": f'attachment; filename="concilia-{w["id"]}-documentos.zip"'})
 
 
-@app.get("/api/docs/{did}/pdf")
+@app.get("/api/docs/{did:int}/pdf")
 def pdf_pesquisavel(did: int):
     d = _doc(did)
     return Response(_pdf_doc(d), media_type="application/pdf",

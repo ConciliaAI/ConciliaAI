@@ -160,7 +160,7 @@ flowchart LR
 | Arquivos | Disco local ou Supabase Storage | Imagens das páginas e originais |
 | Integração | API `/api/erp/v1` | Chaves de acesso revogáveis, idempotência e trilha de auditoria imutável |
 | Implantação | Docker (2 etapas), Docker Compose, Caddy | Imagem única; HTTPS automático na VPS |
-| Qualidade | pytest (230 testes), GitHub Actions | Testes e build do front em cada push e pull request |
+| Qualidade | pytest (340 testes), GitHub Actions | Testes e build do front em cada push e pull request |
 
 ### Escalabilidade e robustez
 
@@ -172,9 +172,10 @@ flowchart LR
 - **IA com plano B:** se a API do Gemini falhar ou não estiver configurada, a leitura local assume, e a página registra qual motor foi usado.
 - **Na dúvida, uma pessoa decide:** abaixo de 75% de confiança, ou com página repetida ou faltando, o documento vai para a revisão humana, com o motivo.
 - **Dados protegidos:** documentos pessoais, conta, saúde, endereço, contato, nascimento e nomes com pista são mascarados no texto, na busca, na imagem e no PDF. Essa proteção não pode ser desligada. Ver o original (ou baixar o XML da NFS-e) exige perfil de revisor e motivo, e o acesso é registrado.
+- **Separação entre empresas:** nas rotas com login, o sistema só libera o acesso quando confirma que o registro é da empresa da pessoa. Se não reconhecer o dono, responde 404. Os testes percorrem todas essas rotas, e uma rota nova sem dono definido faz o teste falhar.
 - **Criptografia dos dados guardados:** arquivos, imagens, textos lidos e XMLs originais usam AES-256-GCM, com a chave fora do banco e da pasta de dados. As colunas comuns guardam só a cópia protegida e os dados usados na conferência, como CNPJ, valores e datas. Veja como funciona, o que fica aberto e os limites em [docs/CRIPTOGRAFIA.md](docs/CRIPTOGRAFIA.md).
 - **Proteção antes da IA:** imagem, texto da página, informações da página anterior e texto dos campos passam por `app/protecao_ia.py`. Se a proteção falhar, nada é enviado, e o documento vai para a revisão humana (se uma pessoa já confirmou o documento, os campos são lidos só pela leitura local).
-- **Testado a cada mudança:** 230 testes cobrem leitura, proteção dos dados antes da IA, criptografia, acesso ao original, conciliação, contas, ERP (concorrência e idempotência), Storage e migração do banco. O CI roda no SQLite; no Postgres, os testes precisam ser rodados separadamente.
+- **Testado a cada mudança:** 340 testes cobrem leitura, separação entre empresas, proteção dos dados antes da IA, criptografia, acesso ao original, conciliação, contas, ERP (concorrência e idempotência), Storage e migração do banco. O CI roda no SQLite; no Postgres, os testes precisam ser rodados separadamente.
 
 ## Como rodar
 
@@ -207,7 +208,7 @@ app/classificacao_subtipos.py  subtipo do documento (DANFE, DACTE, NFS-e…) pel
 app/integrations/   API do ERP: chaves de acesso, envio, resultados e auditoria
 frontend/           telas novas (React + Tailwind)
 web/index.html      telas da versão anterior (Contratos, Configurações e Ajuda)
-tests/              230 testes automáticos
+tests/              340 testes automáticos
 Dockerfile          imagem única: monta o front e roda a API
 deploy/             docker-compose e roteiro da VPS
 ```
