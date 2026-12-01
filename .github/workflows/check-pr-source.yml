@@ -1,0 +1,18 @@
+name: Validar Branch de Origem
+
+on:
+  pull_request:
+    branches:
+      - main # Branch de destino que será protegida
+
+jobs:
+  check-source-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verificar se o PR vem da branch permitida
+        run: |
+          if [ "${{ github.head_ref }}" != "develop" ]; then
+            echo "Erro: PRs para a main só são aceitos a partir da branch 'develop'."
+            exit 1
+          fi
+          echo "Branch de origem validada com sucesso!"
