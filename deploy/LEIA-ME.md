@@ -17,6 +17,7 @@ ela fica em `/opt/concilia-ai`, atrás do Caddy, que já cuida do HTTPS dos outr
 | Variável | Para quê |
 |---|---|
 | `CONCILIA_SENHA_ADMIN`, `CONCILIA_SENHA_REVISOR`, `CONCILIA_SENHA_OPERADOR` | Senhas das contas de demonstração (geradas no servidor com `openssl rand`) |
+| `CONCILIA_CHAVE_DADOS` | **Obrigatória.** Criptografa os dados guardados. Sem a chave certa, o sistema não abre. **Se ela for perdida, os documentos não podem ser recuperados** (`docs/CRIPTOGRAFIA.md`) |
 | `CONCILIA_SEGREDO` | Assina o cookie de login |
 | `CONCILIA_SERVIDOR` | Nome deste servidor na fila de processamento |
 | `GEMINI_API_KEY` | Liga a leitura com o Gemini (plano gratuito, só documentos de teste). Vazia, a Concilia usa só o OCR local |
@@ -32,6 +33,8 @@ Gemini: no plano gratuito não há cobrança, mas o limite de requisições por 
 Para ver as senhas: `grep SENHA /opt/concilia-ai/.env` (como root).
 
 ## Atualizar depois de um push
+
+**Antes da primeira atualização com criptografia:** siga [docs/CRIPTOGRAFIA.md](../docs/CRIPTOGRAFIA.md) para criar e guardar a chave, fazer uma cópia dos dados e testar a restauração. A versão antiga não abre os dados novos.
 
 ```bash
 cd /opt/concilia-ai/app && git pull && cd .. && docker compose up -d --build

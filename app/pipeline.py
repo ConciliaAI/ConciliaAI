@@ -1,12 +1,14 @@
 """Fila de envios: processa página por página, salva cada uma (ponto de retomada) e agrupa em documentos."""
 import hashlib
+import io
 import json
+import re
 import threading
 import time
 import zipfile
 from pathlib import Path
 
-from . import analise, conciliacao, config, danfe, db, fiscal, ocr, roteador_fiscal
+from . import analise, conciliacao, config, danfe, db, fiscal, ocr, originais, protecao_ia, roteador_fiscal
 from .classificacao_subtipos import identificar_subtipo, TIPO_COMPATIVEL
 from . import arquivos as armazenamento
 from .config import ENVIOS, PAGINAS
@@ -20,7 +22,7 @@ def importar_xml(eid: int, ws: str, caminho: Path, nome: str) -> bool:
     NFS-e continua na tabela notas e no parser fiscal legado.
     NF-e, NFC-e e CT-e ficam em documentos_fiscais, sem contaminação da conciliação de serviços.
     """
-    conteudo = caminho.read_bytes()
+    conteudo = armazenamento.ler(caminho)
     try:
         fiscal_dados = roteador_fiscal.interpretar(conteudo)
         if fiscal_dados is None:
@@ -37,14 +39,16 @@ def importar_xml(eid: int, ws: str, caminho: Path, nome: str) -> bool:
         versao = fiscal_dados["versao"]
         emissor = (campos.get("emitente") or {}).get("nome")
         destinatario = (campos.get("destinatario") or {}).get("nome")
-        novo = db.inserir_se_novo("""INSERT OR IGNORE INTO documentos_fiscais
-                (ws, envio_id, nome_arquivo, caminho_xml, sha256, modelo, tipo,
-                 versao, numero, chave, emissao, emissor, destinatario, dados, criado_em)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-             (ws, eid, nome, str(caminho), sha, fiscal_dados["modelo"], tipo,
-              versao, campos.get("numero"), campos.get("chave_acesso"), campos.get("emissao"),
-              emissor, destinatario,
-              json.dumps(fiscal_dados, ensure_ascii=False), db.agora()))
+        visivel = originais.fiscal_visivel(fiscal_dados)
+        novo = originais.inserir("documentos_fiscais", {
+            "ws": ws, "envio_id": eid, "nome_arquivo": nome, "caminho_xml": str(caminho), "sha256": sha,
+            "modelo": fiscal_dados["modelo"], "tipo": tipo, "versao": versao, "numero": campos.get("numero"),
+            "chave": campos.get("chave_acesso"), "emissao": campos.get("emissao"),
+            "emissor": originais.participante_visivel(visivel, "emitente", emissor),
+            "destinatario": originais.participante_visivel(visivel, "destinatario", destinatario),
+            "criado_em": db.agora(),
+        }, {"dados": json.dumps(fiscal_dados, ensure_ascii=False)},
+            {"dados": json.dumps(visivel, ensure_ascii=False)}, ignorar=True)
         if not novo:
             original = db.q("SELECT id, envio_id FROM documentos_fiscais WHERE ws=? AND sha256=?",
                             (ws, sha), um=True)
@@ -68,7 +72,7 @@ MAX_ZIP_TOTAL = 4 * MAX_BYTES  # soma do que sai de um ZIP (protege contra "zip 
 def _abrir_zip(caminho: Path, pasta: Path, i: int) -> list[Path]:
     """Extrai os arquivos aceitos de um ZIP, lendo com limite de tamanho (o tamanho declarado no ZIP pode mentir)."""
     saida, total = [], 0
-    with zipfile.ZipFile(caminho) as z:
+    with zipfile.ZipFile(io.BytesIO(armazenamento.ler(caminho))) as z:
         for j, info in enumerate(sorted(z.infolist(), key=lambda k: k.filename)):
             if info.is_dir() or not info.filename.lower().endswith(EXTS + (".xml",)):
                 continue
@@ -81,7 +85,7 @@ def _abrir_zip(caminho: Path, pasta: Path, i: int) -> list[Path]:
                 raise ValueError(f"o conteúdo descompactado passa de {MAX_ZIP_TOTAL // (1024 * 1024)} MB")
             nome_z = "".join(c if c.isalnum() or c in "._-" else "_" for c in Path(info.filename).name)
             destino = pasta / f"{i:03d}_{j:03d}_{nome_z}"
-            destino.write_bytes(conteudo)
+            armazenamento.gravar(destino, conteudo)
             saida.append(destino)
     return saida
 
@@ -117,7 +121,7 @@ def criar_envio(ws: str, arquivos: list[tuple[str, bytes]], origem: str, usuario
         db.x("INSERT INTO arquivos(ws, sha256, envio_id, nome) VALUES(?,?,?,?)", (ws, digest, eid, nome_arq))
         seguro = f"{i:03d}_" + "".join(c if c.isalnum() or c in "._-" else "_" for c in Path(nome_arq).name)
         caminho = pasta / seguro
-        caminho.write_bytes(conteudo)
+        armazenamento.gravar(caminho, conteudo)
         armazenamento.enviar(caminho)  # cópia do original no Storage (quando configurado)
         if seguro.lower().endswith(".zip"):
             try:
@@ -141,7 +145,7 @@ def criar_envio(ws: str, arquivos: list[tuple[str, bytes]], origem: str, usuario
     arquivos_com_paginas = 0
     for arq in salvos:
         try:
-            paginas = ocr.contar_paginas(str(arq))
+            paginas = ocr.contar_paginas(str(arq), armazenamento.ler(arq))
         except ValueError as erro:
             db.evento(eid, f"Arquivo ignorado: {arq.name[4:]} ({erro})")
             continue
@@ -248,6 +252,7 @@ class Trabalhador(threading.Thread):
         tipos = db.tipos_ws(ws)
         exemplos = db.q("SELECT * FROM exemplos WHERE ws=?", (ws,))
         pendentes = db.q("SELECT * FROM paginas WHERE envio_id=? AND status='pendente' ORDER BY n", (eid,))
+        aberto, conteudo = None, None  # último arquivo decifrado (só na memória), para não decifrar a cada página
         for p in pendentes:
             estado = db.q("SELECT status, falha_simulada FROM envios WHERE id=?", (eid,), um=True)
             if estado["status"] == "pausado":
@@ -258,11 +263,17 @@ class Trabalhador(threading.Thread):
             if estado["falha_simulada"]:
                 db.x("UPDATE envios SET falha_simulada=0 WHERE id=?", (eid,))
                 raise FalhaSimulada("queda simulada de conexão")
-            anterior = db.q("SELECT tipo, pessoa, cpf FROM paginas WHERE envio_id=? AND n=?", (eid, p["n"] - 1), um=True)
-            png = str(PAGINAS / f"{eid}_{p['n']:04d}.png")
+            anterior = originais.pagina_anterior(eid, p["n"])
+            png, imagem = PAGINAS / f"{eid}_{p['n']:04d}.png", io.BytesIO()
             try:
-                larg, alt, texto, linhas, fonte = ocr.renderizar(p["arquivo"], p["indice"], p["origem_tipo"], png)
-                r = analise.analisar(png, texto, tipos, anterior, exemplos, usar_claude)
+                if aberto != p["arquivo"]:
+                    aberto, conteudo = None, armazenamento.ler(p["arquivo"])
+                    if conteudo is None:
+                        raise FileNotFoundError("o arquivo enviado não está neste computador")
+                    aberto = p["arquivo"]
+                larg, alt, texto, linhas, fonte = ocr.renderizar(p["arquivo"], p["indice"], p["origem_tipo"], imagem, conteudo)
+                r = analise.analisar(imagem, texto, tipos, anterior, exemplos, usar_claude, linhas, str(eid),
+                                     protecao_ia.conhecidos_do_envio(eid) if usar_claude else ())
             except Exception as erro:
                 # Falha passageira (ex.: rede): sobe, e a retomada automática tenta de novo. Se a mesma página
                 # falhar TENTATIVAS vezes, ela é pulada; antes o envio ficava em falhou → fila para sempre.
@@ -278,13 +289,17 @@ class Trabalhador(threading.Thread):
                      (eid, eid))
                 db.evento(eid, f"Página {p['n']} pulada depois de {TENTATIVAS} tentativas ({motivo}). As demais continuam.")
                 continue
-            db.x("""UPDATE paginas SET status='feita', img=?, largura=?, altura=?, texto=?, linhas=?, fonte_texto=?,
-                    tipo=?, conf=?, inicio=?, sinais=?, candidatos=?, pessoa=?, cpf=?, empresa=?, sensiveis=?, motor=?
-                    WHERE id=?""",
-                 (armazenamento.chave(png), larg, alt, texto, json.dumps(linhas, ensure_ascii=False), fonte, r["tipo"], r["conf"],
-                  int(r["inicio"]), json.dumps(r["sinais"], ensure_ascii=False),
-                  json.dumps(r["candidatos"], ensure_ascii=False), r["pessoa"], r["cpf"], r["empresa"],
-                  json.dumps(r["sensiveis"], ensure_ascii=False), r["motor"], p["id"]))
+            armazenamento.gravar(png, imagem.getvalue())
+            original = {"texto": texto, "linhas": json.dumps(linhas, ensure_ascii=False), "pessoa": r["pessoa"],
+                        "cpf": r["cpf"], "sensiveis": json.dumps(r["sensiveis"], ensure_ascii=False)}
+            conhecidos = originais.extras(original)
+            originais.atualizar("paginas", p["id"], original, {
+                "status": "feita", "img": armazenamento.chave(png), "largura": larg, "altura": alt,
+                "texto": originais.mascarar(texto, conhecidos), "fonte_texto": fonte, "tipo": r["tipo"],
+                "conf": r["conf"], "inicio": int(r["inicio"]),
+                "sinais": originais.mascarar_lista(json.dumps(r["sinais"], ensure_ascii=False), conhecidos),
+                "candidatos": json.dumps(r["candidatos"], ensure_ascii=False),
+                "empresa": originais.mascarar_empresa(r["empresa"]), "motor": r["motor"]})
             armazenamento.enviar(png)  # cópia da página no Storage, em segundo plano
             db.x("UPDATE envios SET feitas=(SELECT COUNT(*) FROM paginas WHERE envio_id=? AND status IN ('feita','erro')) WHERE id=?",
                  (eid, eid))
@@ -361,9 +376,8 @@ def atualizar_subtipo(did: int, forcar: bool = False) -> dict | None:
         return None
     if doc["subtipo_manual"] and not forcar:
         return None
-    paginas = db.q("""SELECT texto FROM paginas WHERE envio_id=?
-                       AND n BETWEEN ? AND ? AND status='feita' ORDER BY n""",
-                   (doc["envio_id"], doc["pag_ini"], doc["pag_fim"]))
+    paginas = [p for p in originais.paginas(doc["envio_id"], doc["pag_ini"], doc["pag_fim"])
+               if p["status"] == "feita"]
     texto = "\n".join(p["texto"] or "" for p in paginas)
     resultado = identificar_subtipo(texto)
     # Divergência entre a classificação existente e o subtipo exige revisão,
@@ -379,6 +393,13 @@ def atualizar_subtipo(did: int, forcar: bool = False) -> dict | None:
           json.dumps(resultado["alternativas"], ensure_ascii=False),
           int(resultado["revisao_necessaria"]), did))
     return resultado
+
+
+def indexar(did, ws, eid, ini, fim):
+    """Refaz a busca do documento só com a cópia protegida: não dá para achar um documento pelo CPF."""
+    texto = originais.texto_visivel(eid, ini, fim)
+    db.x("DELETE FROM busca WHERE doc_id=?", (did,))
+    db.x("INSERT INTO busca(doc_id, ws, texto) VALUES(?,?,?)", (did, ws, texto))
 
 
 def _doc_de_paginas(eid, ws, pags, limiar, todas=None):
@@ -406,14 +427,13 @@ def _doc_de_paginas(eid, ws, pags, limiar, todas=None):
     sens = []
     for p in pags:
         sens += json.loads(p["sensiveis"] or "[]")
-    did = db.x("""INSERT INTO docs(envio_id, ws, tipo, conf, pag_ini, pag_fim, pessoa, cpf, empresa, status, duvida,
-                motivo, sinais, candidatos, sensiveis, criado_em) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-               (eid, ws, tipo, conf, pags[0]["n"], pags[-1]["n"], primeiro("pessoa"), primeiro("cpf"),
-                primeiro("empresa"), status, duvida, motivo, sinais_fraca,
-                pags[0]["candidatos"], json.dumps(sens, ensure_ascii=False), db.agora()))
+    did = originais.inserir("docs", {
+        "envio_id": eid, "ws": ws, "tipo": tipo, "conf": conf, "pag_ini": pags[0]["n"], "pag_fim": pags[-1]["n"],
+        "empresa": primeiro("empresa"), "status": status, "duvida": duvida, "motivo": motivo, "sinais": sinais_fraca,
+        "candidatos": pags[0]["candidatos"], "criado_em": db.agora(),
+    }, {"pessoa": primeiro("pessoa"), "cpf": primeiro("cpf"), "sensiveis": json.dumps(sens, ensure_ascii=False)})
     db.x("UPDATE paginas SET doc_id=? WHERE envio_id=? AND n BETWEEN ? AND ?", (did, eid, pags[0]["n"], pags[-1]["n"]))
-    texto = "\n".join(p["texto"] or "" for p in pags)
-    db.x("INSERT INTO busca(doc_id, ws, texto) VALUES(?,?,?)", (did, ws, texto))
+    indexar(did, ws, eid, pags[0]["n"], pags[-1]["n"])
     atualizar_subtipo(did)
     return did
 
@@ -424,7 +444,7 @@ def agrupar(eid):
     for d in db.q("SELECT id FROM docs WHERE envio_id=?", (eid,)):
         db.x("DELETE FROM busca WHERE doc_id=?", (d["id"],))
     db.x("DELETE FROM docs WHERE envio_id=?", (eid,))
-    pags = db.q("SELECT * FROM paginas WHERE envio_id=? AND status='feita' ORDER BY n", (eid,))
+    pags = [p for p in originais.paginas(eid) if p["status"] == "feita"]
     grupo = []
     for p in pags:
         if grupo and p["inicio"]:
@@ -437,18 +457,16 @@ def agrupar(eid):
 
 def reindexar_doc(did):
     d = db.q("SELECT * FROM docs WHERE id=?", (did,), um=True)
-    pags = db.q("SELECT texto FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ? ORDER BY n",
-                (d["envio_id"], d["pag_ini"], d["pag_fim"]))
-    db.x("DELETE FROM busca WHERE doc_id=?", (did,))
-    db.x("INSERT INTO busca(doc_id, ws, texto) VALUES(?,?,?)", (did, d["ws"], "\n".join(p["texto"] or "" for p in pags)))
+    indexar(did, d["ws"], d["envio_id"], d["pag_ini"], d["pag_fim"])
     db.x("UPDATE paginas SET doc_id=? WHERE envio_id=? AND n BETWEEN ? AND ?", (did, d["envio_id"], d["pag_ini"], d["pag_fim"]))
     atualizar_subtipo(did, forcar=True)
 
 
 def aprender(ws, tipo, did):
-    """Guarda as palavras do documento confirmado como exemplo do tipo (ajuda os próximos)."""
+    """Guarda as palavras do documento confirmado como exemplo do tipo (ajuda os próximos).
+    As palavras saem da cópia protegida, sem as etiquetas."""
     d = db.q("SELECT * FROM docs WHERE id=?", (did,), um=True)
-    p = db.q("SELECT texto FROM paginas WHERE envio_id=? AND n=?", (d["envio_id"], d["pag_ini"]), um=True)
-    pal = sorted(analise.palavras(p["texto"] if p else ""))
+    texto = originais.texto_visivel(d["envio_id"], d["pag_ini"], d["pag_ini"])
+    pal = sorted(analise.palavras(re.sub(r"⟦[^⟧]*⟧", " ", texto)))
     if len(pal) >= 8:
         db.x("INSERT INTO exemplos(ws, tipo, palavras) VALUES(?,?,?)", (ws, tipo, json.dumps(pal[:400])))

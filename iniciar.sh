@@ -111,6 +111,9 @@ fi
 # 5c. Monta o front novo quando ele mudou; a própria API serve as telas em http://127.0.0.1:8000
 .venv/bin/python scripts/preparar_front.py
 
+# 5d. Cria a chave de criptografia no .env na primeira vez (nunca troca uma que já existe)
+.venv/bin/python scripts/preparar_chave.py
+
 # 6. Informações de execução
 URL="http://127.0.0.1:8000"
 echo ""

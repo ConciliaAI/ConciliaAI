@@ -57,6 +57,7 @@ SUPABASE_SECRET_KEY=sb_secret_...
 
 A chave fica em **Project Settings → API Keys → Secret keys** (a `sb_secret_...`, não a publishable). Ela dá acesso de administrador ao projeto: só no `.env`, nunca em chat, print, commit ou no front.
 
+- Os arquivos novos já chegam criptografados ao Storage. Todos os computadores que usam o mesmo banco precisam da mesma `CONCILIA_CHAVE_DADOS`. Para os arquivos antigos, veja [CRIPTOGRAFIA.md](CRIPTOGRAFIA.md).
 - O disco continua sendo onde o OCR trabalha; a cópia para o Storage é feita em segundo plano e não atrasa a leitura.
 - Um computador que não tem a imagem a busca no Storage na primeira vez que precisa.
 - Excluir um documento apaga as imagens do disco e do Storage.
