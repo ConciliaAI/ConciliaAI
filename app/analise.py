@@ -2,17 +2,14 @@
 
 Motores:
 - local: regras e palavras-chave sobre o texto lido (funciona sem internet e sem chave);
-- IA: lê a imagem e o texto juntos. Várias IAs gratuitas em rodízio (app/ia.py): quando uma acaba a cota,
+- IA: lê a imagem e o texto juntos, já protegidos (app/protecao_ia.py troca os dados pessoais por códigos). Várias IAs gratuitas em rodízio (app/ia.py): quando uma acaba a cota,
   a próxima assume. Planos gratuitos: só documentos de teste.
-Se a IA falhar, a página cai no motor local e isso fica registrado nos sinais.
+Se a IA falhar, a página cai no motor local e isso fica registrado nos sinais. Se a proteção dos dados falhar,
+a página não vai para a IA: usa o motor local e segue para a revisão humana.
 """
-import base64
-import io
 import json
 import re
 import unicodedata
-
-from PIL import Image
 
 from . import config
 
@@ -174,28 +171,22 @@ def _schema(nomes: list[str]) -> dict:
 USOS: list[dict] = []  # tokens cobrados em cada chamada (para medir custo real; ferramentas/medir_custo_ia.py)
 
 
-def _imagem_b64(png: str) -> str:
-    with Image.open(png) as im:
-        im = im.convert("RGB")
-        im.thumbnail((1568, 1568))
-        buf = io.BytesIO()
-        im.save(buf, "PNG")
-    return base64.standard_b64encode(buf.getvalue()).decode()
-
-
 def _prompt_pagina(texto: str, nomes: list[str], anterior: dict | None) -> str:
+    """texto e anterior já chegam protegidos (protecao_ia.proteger_pagina)."""
     ant = ("nenhuma: esta é a primeira página do envio" if not anterior else
            f"tipo “{anterior.get('tipo')}”, pessoa “{anterior.get('pessoa') or '-'}”, CPF “{anterior.get('cpf') or '-'}”")
     return f"""Você analisa uma página de um lote de documentos de fornecedores terceirizados: notas fiscais de serviço (NFS-e/DANFSe), contratos de prestação de serviços, aditivos, medições e comprovantes. O lote vem misturado: vários documentos em sequência, fora de ordem, às vezes digitalizados ou fotografados.
 
-Olhe a imagem e o texto lido pelo OCR (que pode ter erros) e decida:
+Os dados pessoais foram trocados por códigos entre colchetes, como [PESSOA_3F9A1C20]. O mesmo código é sempre o mesmo dado. A imagem mostra só as linhas liberadas: áreas brancas ou cinza foram retiradas de propósito e não significam página em branco nem documento novo.
+
+Olhe a imagem (se houver) e o texto lido pelo OCR (que pode ter erros) e decida:
 1. tipo: qual destes tipos é esta página: {", ".join(nomes)}. Use "Não identificado" se nenhum servir.
 2. inicia_documento: true se esta página começa um documento novo; false se continua o documento da página anterior. Use o visual (cabeçalho, logotipo, carimbos, assinaturas, layout), a numeração ("1 de 2") e mudanças de fornecedor, CNPJ ou número do documento.
 3. confianca: de 0 a 100, calibrada. Fique abaixo de 75 sempre que houver dúvida real sobre o tipo ou sobre onde o documento começa.
 4. alternativas: até 2 outros tipos plausíveis.
-5. pessoa, cpf, empresa: pessoa física e CPF citados (se houver) e a empresa prestadora/contratada; texto vazio se não houver.
+5. pessoa, cpf, empresa: o código da pessoa física e o do CPF (se houver) e a empresa prestadora/contratada; texto vazio se não houver.
 6. sinais: 1 a 3 frases curtas em português explicando o que você observou (ex.: "Imagem: carimbo diferente da página anterior").
-7. dados_sensiveis: trechos copiados exatamente como estão no texto do OCR com CPF/RG, dados bancários, dados de saúde (CID, diagnóstico), endereço ou contato pessoal.
+7. dados_sensiveis: trechos que ainda não viraram código, copiados exatamente como estão no texto do OCR, com CPF/RG, dados bancários, dados de saúde (CID, diagnóstico), endereço ou contato pessoal.
 
 Página anterior: {ant}.
 
@@ -218,34 +209,64 @@ def _resultado_ia(dados: dict, anterior: dict | None, nomes: list[str], motor: s
     }
 
 
-def analisar_ia(png: str, texto: str, tipos: list[dict], anterior: dict | None) -> dict:
-    """Pergunta à primeira IA disponível do rodízio (app/ia.py)."""
-    from . import ia
+def _tirar_codigos(dados: dict, texto: str) -> dict:
+    """A IA só vê códigos: pessoa e CPF vêm da leitura local, e nenhum código é gravado nos resultados."""
+    from . import protecao_ia
+
+    local = extrair_basico(texto)
+    dados = dict(dados)
+    for campo in ("pessoa", "cpf", "empresa"):
+        if not dados.get(campo) or protecao_ia.tem_codigo(dados[campo]):
+            dados[campo] = local[campo]
+    dados["sinais"] = [re.sub(r"\[?\b[A-Z]+_[0-9A-F]{8}\b\]?", "dado protegido", str(s)) for s in dados.get("sinais") or []]
+    dados["dados_sensiveis"] = [s for s in dados.get("dados_sensiveis") or []
+                                if isinstance(s, dict) and not protecao_ia.tem_codigo(s.get("trecho"))]
+    return dados
+
+
+def analisar_ia(png: str, texto: str, tipos: list[dict], anterior: dict | None, linhas: list[dict] | None = None,
+                escopo: str = "", conhecidos=()) -> dict:
+    """Protege os dados e pergunta à primeira IA disponível do rodízio (app/ia.py). Sem proteção, não há pedido:
+    protecao_ia.FalhaProtecao sobe para quem chamou."""
+    from . import ia, protecao_ia
 
     nomes = [t["nome"] for t in tipos]
-    dados, provedor = ia.gerar_json(_prompt_pagina(texto, nomes, anterior), _schema(nomes), _imagem_b64(png))
-    p = ia.PROVEDORES[provedor]
-    return _resultado_ia(dados, anterior, nomes, provedor, "IA" + (" (imagem + texto)" if p["visao"] else " (texto)"))
+    seguro = protecao_ia.proteger_pagina(png, texto, linhas, anterior, escopo, conhecidos)
+    dados, provedor = ia.gerar_json(_prompt_pagina(seguro["texto"], nomes, seguro["anterior"]), _schema(nomes), seguro["imagem"])
+    com_imagem = seguro["imagem"] and ia.PROVEDORES[provedor]["visao"]
+    return _resultado_ia(_tirar_codigos(dados, texto), anterior, nomes, provedor,
+                         "IA" + (" (imagem + texto)" if com_imagem else " (texto)"))
 
 
-def _analisar_com_ia(png, texto, tipos, anterior):
-    """(resultado, None) ou (None, aviso) quando nenhuma IA do rodízio conseguiu."""
-    from . import ia
+CONF_SEM_PROTECAO = 39  # o limite de confiança do workspace nunca é menor que 40: a página sempre vai para a revisão
+
+
+def _analisar_com_ia(png, texto, tipos, anterior, linhas, escopo, conhecidos):
+    """(resultado, aviso, proteção falhou). Sem resultado, quem chamou usa a leitura local."""
+    from . import ia, protecao_ia
     try:
-        return analisar_ia(png, texto, tipos, anterior), None
-    except ia.SemIA as e:
-        return None, "IA indisponível agora; usada a leitura local"
-    except Exception as e:  # resposta fora do esperado
-        return None, "A IA não concluiu; usada a leitura local"
+        return analisar_ia(png, texto, tipos, anterior, linhas, escopo, conhecidos), None, False
+    except protecao_ia.FalhaProtecao as e:
+        return None, f"Proteção de dados: {e}. A página não foi enviada à IA e precisa de revisão humana", True
+    except ia.SemIA:
+        return None, "IA indisponível agora; usada a leitura local", False
+    except Exception:  # resposta fora do esperado
+        return None, "A IA não concluiu; usada a leitura local", False
 
 
-def analisar(png, texto, tipos, anterior, exemplos, usar_claude: bool) -> dict:
-    """usar_claude é o interruptor "usar IA" do workspace (nome antigo mantido no banco)."""
+def analisar(png, texto, tipos, anterior, exemplos, usar_claude: bool, linhas=None, escopo="", conhecidos=()) -> dict:
+    """usar_claude é o interruptor "usar IA" do workspace (nome antigo mantido no banco).
+
+    linhas: linhas lidas com a posição (para montar a imagem protegida; sem elas, só o texto protegido vai para a IA).
+    escopo: o envio, para o mesmo dado ter o mesmo código em todas as páginas dele.
+    conhecidos: pessoas e CPFs já identificados no envio (protecao_ia.conhecidos_do_envio)."""
     if usar_claude and config.ia_configurada():
-        r, aviso = _analisar_com_ia(png, texto, tipos, anterior)
+        r, aviso, sem_protecao = _analisar_com_ia(png, texto, tipos, anterior, linhas, escopo, conhecidos)
         if r:
             return r
         r = analisar_local(texto, tipos, anterior, exemplos)
         r["sinais"].insert(0, aviso)
+        if sem_protecao:
+            r["conf"] = min(r["conf"], CONF_SEM_PROTECAO)
         return r
     return analisar_local(texto, tipos, anterior, exemplos)

@@ -7,7 +7,7 @@ import json
 import re
 import threading
 
-from . import analise, db, fiscal, notificacoes
+from . import analise, db, fiscal, notificacoes, protecao_ia
 from .fiscal import TIPO_ADITIVO, TIPO_CONTRATO, TIPO_NOTA, brl, fmt_cnpj, fmt_data
 
 REGRAS = {
@@ -135,8 +135,21 @@ def extrair_doc(did: int) -> str | None:
              (json.dumps({"campos": dados, "motor": "local", "provisorio": True}, ensure_ascii=False), did))
         return None
     usar = db.get_config(d["ws"]).get("usar_claude") == "1"
-    dados, motor = fiscal.extrair(d["tipo"], texto, usar)
     aviso = None
+    try:
+        dados, motor = fiscal.extrair(d["tipo"], texto, usar, str(d["envio_id"]),
+                                      protecao_ia.conhecidos_do_envio(d["envio_id"]) if usar else ())
+    except protecao_ia.FalhaProtecao as erro:
+        dados, motor = fiscal.extrair_local(d["tipo"], texto), "local"
+        aviso = f"Proteção de dados: {erro}. O texto não foi enviado à IA"
+        if not d["decisao"]:
+            # Ninguém conferiu este documento ainda: volta para a revisão e fica fora da conferência das notas.
+            db.x("UPDATE docs SET status='revisao', duvida='tipo', conf=?, motivo=?, sinais=?, dados=?, aviso=? WHERE id=?",
+                 (min(d["conf"] or 0, analise.CONF_SEM_PROTECAO), "proteção de dados",
+                  json.dumps([aviso], ensure_ascii=False),
+                  json.dumps({"campos": dados, "motor": motor, "provisorio": True}, ensure_ascii=False), aviso, did))
+            return aviso
+        aviso += "; campos lidos pela leitura local."
     if d["tipo"] == TIPO_NOTA:
         ok = dados.get("numero") and dados.get("valor") is not None and fiscal.cnpj_valido(dados.get("cnpj_prestador"))
         if ok:

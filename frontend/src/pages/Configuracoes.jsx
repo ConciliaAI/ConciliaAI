@@ -96,7 +96,7 @@ function Geral({ ws, cliente, dados, admin, salvar }) {
               acao={<span className={`rounded-full px-2.5 py-1 text-xs font-bold ${dados.claude_configurado ? 'bg-ok-fundo text-ok' : 'bg-papel text-apoio'}`}>
                 {dados.claude_configurado ? 'IA ativa' : 'IA desligada'}</span>}
               descricao={dados.claude_configurado ? 'IA ativa.' : 'Sem IA: a leitura usa OCR e regras locais.'}>
-        <Interruptor rotulo="Usar a IA quando houver chave" detalhe="Lê a imagem e o texto da página juntos."
+        <Interruptor rotulo="Usar a IA quando houver chave" detalhe="Antes do envio, esconde os dados pessoais que reconhece no texto e na imagem. Alguns nomes podem escapar: nesta fase, use só documentos fictícios."
                      ligado={c.usar_claude === '1'} desabilitado={!admin} aoMudar={(v) => salvar({ usar_claude: v })} />
         <div className="grid gap-2 border-t border-borda pt-3">
           <b className="text-sm">Perguntar quando a confiança ficar abaixo de <span className="text-confere">{limiar}%</span></b>

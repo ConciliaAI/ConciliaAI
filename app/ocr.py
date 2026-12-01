@@ -1,10 +1,13 @@
 """Transforma cada página em imagem e lê o texto (camada de texto do PDF ou OCR local)."""
+import threading
+
 import pymupdf as fitz
 from PIL import Image, ImageOps
 
 # Scans em alta resolução (ex.: A3 a 600 dpi) passam do limite padrão do Pillow (~89 MP) e seriam recusados.
 Image.MAX_IMAGE_PIXELS = 400_000_000
 _motor = None
+_trava = threading.Lock()  # a fila e o "Ler de novo" podem pedir OCR ao mesmo tempo
 
 
 def _ocr():
@@ -17,11 +20,31 @@ def _ocr():
     return _motor
 
 
+def _reconhecer(origem) -> list[dict]:
+    """Linhas lidas pelo OCR (texto, caixa e certeza), de cima para baixo."""
+    with _trava:
+        # Sem o classificador de giro do texto: as linhas de um documento escaneado já vêm na horizontal (mais rápido).
+        resultado, _ = _ocr()(origem, use_cls=False)
+    linhas = []
+    for caixa, t, conf in resultado or []:
+        xs = [p[0] for p in caixa]
+        ys = [p[1] for p in caixa]
+        linhas.append({"text": t, "box": [int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))], "score": float(conf)})
+    linhas.sort(key=lambda l: (round(l["box"][1] / 12), l["box"][0]))
+    return linhas
+
+
+def ler_imagem(im) -> list[dict]:
+    """OCR de uma imagem já aberta (usado para conferir a imagem protegida antes de ir para a IA)."""
+    import numpy as np
+    return _reconhecer(np.array(im.convert("RGB")))
+
+
 def aquecer():
     """Carrega o modelo de OCR antes do primeiro envio (economiza ~3 s na primeira página)."""
     import numpy as np
     from PIL import Image
-    _ocr()(np.array(Image.new("RGB", (64, 64), "white")), use_cls=False)
+    _reconhecer(np.array(Image.new("RGB", (64, 64), "white")))
 
 
 def contar_paginas(caminho: str) -> list[tuple[int, str]]:
@@ -76,13 +99,6 @@ def renderizar(caminho: str, indice: int, origem: str, saida_png: str):
             larg, alt = im.size
     if len(texto) >= 25 and linhas:
         return larg, alt, texto, linhas, "pdf"
-    # Sem o classificador de giro do texto: as linhas de um documento escaneado já vêm na horizontal (mais rápido).
-    resultado, _ = _ocr()(saida_png, use_cls=False)
-    linhas = []
-    for caixa, t, conf in resultado or []:
-        xs = [p[0] for p in caixa]
-        ys = [p[1] for p in caixa]
-        linhas.append({"text": t, "box": [int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))], "score": float(conf)})
-    linhas.sort(key=lambda l: (round(l["box"][1] / 12), l["box"][0]))
+    linhas = _reconhecer(saida_png)
     texto = "\n".join(l["text"] for l in linhas)
     return larg, alt, texto, linhas, "ocr"

@@ -348,7 +348,9 @@ def _schema(tipo: str) -> dict:
 
 
 def _prompt_extracao(tipo: str, texto: str) -> str:
+    """texto já chega protegido (protecao_ia.proteger_texto)."""
     return f"""Extraia os campos deste documento ({tipo}) de um fornecedor terceirizado.
+Os dados pessoais foram trocados por códigos entre colchetes, como [PESSOA_3F9A1C20]. Não tente descobrir o que são.
 Regras: copie os valores como aparecem no documento. Datas no formato AAAA-MM-DD. Valores em reais só com números e ponto decimal (ex.: 4800.00).
 CNPJ só com os 14 dígitos. Competência no formato AAAA-MM. Use texto vazio quando o campo não existir no documento.
 cnpj_prestador é o da empresa contratada (quem presta o serviço e emite a nota); cnpj_tomador é o da contratante.
@@ -358,15 +360,18 @@ cnpj_prestador é o da empresa contratada (quem presta o serviço e emite a nota
 </documento>"""
 
 
-def extrair_ia(tipo: str, texto: str) -> tuple[dict, str]:
-    """Campos extraídos pela IA do rodízio (app/ia.py), já normalizados. Devolve (campos, provedor)."""
-    from . import ia
-    d, provedor = ia.gerar_json(_prompt_extracao(tipo, texto), _schema(tipo))
+def extrair_ia(tipo: str, texto: str, escopo: str = "", conhecidos=()) -> tuple[dict, str]:
+    """Campos extraídos pela IA do rodízio (app/ia.py), já normalizados. Devolve (campos, provedor).
+
+    O texto inteiro é protegido antes do corte de tamanho, para um dado não ser partido ao meio."""
+    from . import ia, protecao_ia
+    seguro = protecao_ia.proteger_texto(texto, escopo, conhecidos)
+    d, provedor = ia.gerar_json(_prompt_extracao(tipo, seguro), _schema(tipo))
     campos = set(_schema(tipo)["properties"])
     out = {}
     for k, v in d.items():
-        if k not in campos or isinstance(v, (dict, list)):
-            continue
+        if k not in campos or isinstance(v, (dict, list)) or protecao_ia.tem_codigo(v):
+            continue  # campo com dado protegido: vale a leitura local, que usa o texto original
         v = str(v if v is not None else "").strip()
         if not v:
             continue
@@ -383,15 +388,21 @@ def extrair_ia(tipo: str, texto: str) -> tuple[dict, str]:
     return out, provedor
 
 
-def extrair(tipo: str, texto: str, usar_claude: bool = False) -> tuple[dict, str]:
-    """Campos do documento e o motor usado. Regras locais preenchem o que a IA deixar vazio."""
+def extrair(tipo: str, texto: str, usar_claude: bool = False, escopo: str = "", conhecidos=()) -> tuple[dict, str]:
+    """Campos do documento e o motor usado. Regras locais preenchem o que a IA deixar vazio.
+
+    Se a proteção dos dados falhar, nada é enviado e protecao_ia.FalhaProtecao sobe para quem chamou."""
+    from .protecao_ia import FalhaProtecao
+
     local = extrair_local(tipo, texto)
     if usar_claude and config.ia_configurada():
         try:
-            dados, provedor = extrair_ia(tipo, texto)
+            dados, provedor = extrair_ia(tipo, texto, escopo, conhecidos)
             for k, v in local.items():
                 dados.setdefault(k, v)
             return dados, provedor
+        except FalhaProtecao:
+            raise
         except Exception:
             pass
     return local, "local"

@@ -6,7 +6,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import analise, conciliacao, config, danfe, db, fiscal, ocr, roteador_fiscal
+from . import analise, conciliacao, config, danfe, db, fiscal, ocr, protecao_ia, roteador_fiscal
 from .classificacao_subtipos import identificar_subtipo, TIPO_COMPATIVEL
 from . import arquivos as armazenamento
 from .config import ENVIOS, PAGINAS
@@ -262,7 +262,8 @@ class Trabalhador(threading.Thread):
             png = str(PAGINAS / f"{eid}_{p['n']:04d}.png")
             try:
                 larg, alt, texto, linhas, fonte = ocr.renderizar(p["arquivo"], p["indice"], p["origem_tipo"], png)
-                r = analise.analisar(png, texto, tipos, anterior, exemplos, usar_claude)
+                r = analise.analisar(png, texto, tipos, anterior, exemplos, usar_claude, linhas, str(eid),
+                                     protecao_ia.conhecidos_do_envio(eid) if usar_claude else ())
             except Exception as erro:
                 # Falha passageira (ex.: rede): sobe, e a retomada automática tenta de novo. Se a mesma página
                 # falhar TENTATIVAS vezes, ela é pulada; antes o envio ficava em falhou → fila para sempre.

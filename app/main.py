@@ -26,6 +26,7 @@ from . import (
     db,
     fiscal,
     pipeline,
+    protecao_ia,
     seed,
 )
 from . import arquivos as armazenamento
@@ -595,7 +596,8 @@ def _decidir(did: int, corpo: dict):
         for p in pags:
             anterior = db.q("SELECT tipo, pessoa, cpf FROM paginas WHERE envio_id=? AND n=?", (d["envio_id"], p["n"] - 1), um=True)
             r = analise.analisar(str(armazenamento.local(p["img"]) or ""), p["texto"], tipos, anterior, ex,
-                                 cfg.get("usar_claude") == "1")
+                                 cfg.get("usar_claude") == "1", _j(p["linhas"], []), str(d["envio_id"]),
+                                 protecao_ia.conhecidos_do_envio(d["envio_id"]))
             db.x("UPDATE paginas SET tipo=?, conf=?, sinais=?, candidatos=?, motor=? WHERE id=?",
                  (r["tipo"], r["conf"], json.dumps(r["sinais"], ensure_ascii=False),
                   json.dumps(r["candidatos"], ensure_ascii=False), r["motor"], p["id"]))

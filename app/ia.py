@@ -103,10 +103,16 @@ def resumo() -> str:
 
 
 def gerar_json(prompt: str, schema: dict, imagem_png_b64: str | None = None) -> tuple[dict, str]:
-    """Pede o JSON à primeira IA disponível. Devolve (dados, nome do provedor que respondeu)."""
+    """Pede o JSON à primeira IA disponível. Devolve (dados, nome do provedor que respondeu).
+
+    Todo pedido à IA passa por aqui: se o texto ainda tiver dado pessoal reconhecível, nada é enviado
+    (protecao_ia.FalhaProtecao). A imagem é conferida antes, em protecao_ia.Protetor.imagem."""
+    from . import protecao_ia
+
     lista = vagas()
     if not lista:
         raise SemIA("nenhuma chave de IA configurada")
+    protecao_ia.conferir_pedido(prompt)
     erros = []
     for vid, nome, i in lista:
         with _trava:
