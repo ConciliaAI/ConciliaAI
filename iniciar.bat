@@ -12,6 +12,8 @@ rem Bibliotecas novas depois de um git pull (rapido quando ja esta tudo instalad
 ".venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -r requirements.txt || (echo Falha ao atualizar as bibliotecas. Verifique a internet. & pause & exit /b 1)
 rem Monta o front novo quando ele mudou; a propria API serve as telas em http://127.0.0.1:8000.
 ".venv\Scripts\python.exe" scripts\preparar_front.py
+rem Cria a chave de criptografia no .env na primeira vez (nunca troca uma que ja existe).
+".venv\Scripts\python.exe" scripts\preparar_chave.py || (pause & exit /b 1)
 echo.
 echo  Concilia AI rodando em http://127.0.0.1:8000
 echo  Para parar, feche esta janela.

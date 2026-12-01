@@ -67,9 +67,9 @@ Todas as telas estão no front novo; a pasta `web/` guarda a versão anterior, u
 
 | Diferencial | Como funciona |
 |---|---|
-| Multimodal | Com `ANTHROPIC_API_KEY` no `.env`, o Claude lê **imagem + texto** de cada página e extrai os campos dos contratos. Sem chave ou se falhar, usa a leitura local |
+| Multimodal | Com uma chave de IA no `.env`, a IA lê **imagem + texto** de cada página, já protegidos, e depois extrai os campos dos contratos só pelo texto protegido. Sem chave ou se falhar, usa a leitura local |
 | Retomada após falha | Cada página é salva ao terminar; queda, reinício ou fechamento continua da próxima página, sem refazer as anteriores |
-| Anonimização | CPF/RG, conta, saúde, endereço e contato escondidos no texto, na busca, na imagem e no PDF; ver o original exige motivo, registrado |
+| Anonimização | Na tela, na busca, na imagem e no PDF: os dados pessoais reconhecidos ficam sempre mascarados. O original fica criptografado (AES-256-GCM); para ver, é preciso ser revisor e informar um motivo, e o acesso é registrado. Antes da IA: os dados pessoais reconhecidos viram códigos no texto, e a imagem só leva as linhas liberadas. Isso é proteção, não anonimização definitiva |
 
 ## Conferência das notas (o diferencial da proposta)
 
@@ -110,7 +110,7 @@ O administrador cria, troca e revoga as chaves em `/api/integracoes`; cada uso f
 
 ## Resultado medido
 
-Lote fictício gerado com gabarito: 8 fornecedores, **124 páginas num TIFF só de imagem** (contratos de 9 páginas, aditivos e notas misturados; ~6% das folhas tortas, borradas e apagadas) + 24 XML de NFS-e. Processado no notebook, sem a chave do Claude, em cerca de 5 minutos (OCR local, ~2 s por página).
+Lote fictício gerado com gabarito: 8 fornecedores, **124 páginas num TIFF só de imagem** (contratos de 9 páginas, aditivos e notas misturados; ~6% das folhas tortas, borradas e apagadas) + 24 XML de NFS-e. Processado no notebook, sem a chave da IA, em cerca de 5 minutos (OCR local, ~2 s por página).
 
 | Medida | Resultado |
 |---|---|
@@ -137,7 +137,9 @@ flowchart LR
     R --> C{Confiança}
     C -->|alta| D[Documento pronto]
     C -->|baixa| H[Revisão humana]
-    R -. opcional .-> L[Claude multimodal<br/>imagem + texto]
+    R -. opcional .-> G[Proteção dos dados<br/>códigos + imagem só com linhas liberadas]
+    G -->|protegido| L[IA multimodal<br/>imagem + texto]
+    G -->|falhou: não envia| H
     X[XML NFS-e, NF-e,<br/>NFC-e, CT-e] --> Q[Leitores fiscais<br/>sem OCR]
     D --> K[Conciliação<br/>nota × contrato × aditivo vigente]
     Q --> K
@@ -152,13 +154,13 @@ flowchart LR
 | API | Python 3.12, FastAPI, Uvicorn | Rotas REST, login por cookie assinado, perfis (admin, revisor, operador), contas e workspaces isolados |
 | Fila | Trabalhador em segundo plano (`app/pipeline.py`) | Processa cada envio página a página e grava cada página ao terminar |
 | Leitura | PyMuPDF, Pillow, RapidOCR (ONNX Runtime) | Renderiza PDF, TIFF e fotos e faz o OCR no próprio servidor, sem custo por página |
-| IA | Claude (`claude-opus-5-5`, opcional) | Lê imagem e texto juntos para tipo, fronteira e campos; sem chave ou em falha, usa a leitura local |
+| IA | Gemini (`gemini-3.8-flash`, plano gratuito na fase de testes, opcional) | Lê imagem e texto protegidos para tipo e fronteira, e o texto protegido para os campos; sem chave ou em falha, usa a leitura local |
 | Documentos fiscais | lxml, validação XSD | Leitores próprios de NFS-e, NF-e, NFC-e e CT-e direto do XML |
 | Banco | SQLite (FTS5) ou Postgres no Supabase (tsvector) | Mesmo código para os dois; busca de texto nos dois |
 | Arquivos | Disco local ou Supabase Storage | Imagens das páginas e originais |
 | Integração | API `/api/erp/v1` | Chaves de acesso revogáveis, idempotência e trilha de auditoria imutável |
 | Implantação | Docker (2 etapas), Docker Compose, Caddy | Imagem única; HTTPS automático na VPS |
-| Qualidade | pytest (131 testes), GitHub Actions | Testes e build do front em cada push e pull request |
+| Qualidade | pytest (340 testes), GitHub Actions | Testes e build do front em cada push e pull request |
 
 ### Escalabilidade e robustez
 
@@ -167,10 +169,13 @@ flowchart LR
 - **Lotes grandes:** até 300 MB e 2.000 páginas por arquivo (configurável). A fila lê uma página por vez, o que mantém a memória estável em lotes de milhares de páginas.
 - **Limite por conta:** até 100.000 documentos por conta, somando os workspaces, com isolamento total entre contas.
 - **ERP sem duplicidade:** o mesmo pedido repetido com a mesma `Idempotency-Key` devolve o resultado original, mesmo com tentativas simultâneas.
-- **IA com plano B:** se a API do Claude falhar ou não estiver configurada, a leitura local assume, e a página registra qual motor foi usado.
+- **IA com plano B:** se a API do Gemini falhar ou não estiver configurada, a leitura local assume, e a página registra qual motor foi usado.
 - **Na dúvida, uma pessoa decide:** abaixo de 75% de confiança, ou com página repetida ou faltando, o documento vai para a revisão humana, com o motivo.
-- **Dados protegidos:** CPF, RG, conta, saúde, endereço e contato são mascarados no texto, na busca, na imagem e no PDF. Ver o original exige motivo, que fica registrado.
-- **Testado a cada mudança:** 131 testes cobrem leitura, conciliação, contas, ERP (concorrência e idempotência), Storage e migração do banco, rodando no SQLite e no Postgres.
+- **Dados protegidos:** documentos pessoais, conta, saúde, endereço, contato, nascimento e nomes com pista são mascarados no texto, na busca, na imagem e no PDF. Essa proteção não pode ser desligada. Ver o original (ou baixar o XML da NFS-e) exige perfil de revisor e motivo, e o acesso é registrado.
+- **Separação entre empresas:** nas rotas com login, o sistema só libera o acesso quando confirma que o registro é da empresa da pessoa. Se não reconhecer o dono, responde 404. Os testes percorrem todas essas rotas, e uma rota nova sem dono definido faz o teste falhar.
+- **Criptografia dos dados guardados:** arquivos, imagens, textos lidos e XMLs originais usam AES-256-GCM, com a chave fora do banco e da pasta de dados. As colunas comuns guardam só a cópia protegida e os dados usados na conferência, como CNPJ, valores e datas. Veja como funciona, o que fica aberto e os limites em [docs/CRIPTOGRAFIA.md](docs/CRIPTOGRAFIA.md).
+- **Proteção antes da IA:** imagem, texto da página, informações da página anterior e texto dos campos passam por `app/protecao_ia.py`. Se a proteção falhar, nada é enviado, e o documento vai para a revisão humana (se uma pessoa já confirmou o documento, os campos são lidos só pela leitura local).
+- **Testado a cada mudança:** 340 testes cobrem leitura, separação entre empresas, proteção dos dados antes da IA, criptografia, acesso ao original, conciliação, contas, ERP (concorrência e idempotência), Storage e migração do banco. O CI roda no SQLite; no Postgres, os testes precisam ser rodados separadamente.
 
 ## Como rodar
 
@@ -181,7 +186,7 @@ flowchart LR
 | Docker | `docker build -t concilia-ai .` e `docker run -p 8000:8000 -v concilia-dados:/dados concilia-ai` | http://127.0.0.1:8000 |
 | Produção (VPS) | `docker compose up -d --build`, roteiro em [deploy/LEIA-ME.md](deploy/LEIA-ME.md) | https://concilia.2.25.226.129.nip.io |
 
-Configuração pelo `.env` (modelo em `.env.exemplo`): senhas das contas, `ANTHROPIC_API_KEY` para ligar o Claude, `DATABASE_URL` e `SUPABASE_*` para Postgres e Storage ([docs/SUPABASE.md](docs/SUPABASE.md)). Sem nada disso, roda com SQLite e OCR local.
+Configuração pelo `.env` (modelo em `.env.exemplo`): senhas das contas, `GEMINI_API_KEY` para ligar o Gemini, `DATABASE_URL` e `SUPABASE_*` para Postgres e Storage ([docs/SUPABASE.md](docs/SUPABASE.md)). Sem nada disso, roda com SQLite e OCR local.
 
 Testes:
 - **Linux:** `.venv/bin/pytest tests -q`
@@ -193,14 +198,17 @@ Testes:
 app/conciliacao.py  regras de conferência, decisões e medição contra o gabarito
 app/fiscal.py       leitura do XML da NFS-e e dos campos de contratos, aditivos e notas
 app/pipeline.py     fila: recebe, renderiza, lê e agrupa as páginas; retoma após falha
-app/analise.py      tipo, início de documento e confiança (local ou Claude)
-app/anonimizar.py   dados protegidos no texto e na imagem
+app/analise.py      tipo, início de documento e confiança (local ou Gemini)
+app/anonimizar.py   dados protegidos no texto e na imagem (na tela, na busca e no PDF)
+app/cofre.py        criptografia dos dados guardados (AES-256-GCM)
+app/originais.py    separa o original criptografado da cópia protegida
+app/protecao_ia.py  protege o texto e a imagem antes de qualquer pedido à IA
 app/parser_*.py     leitura do XML de NF-e, NFC-e e CT-e (roteador_fiscal.py escolhe o leitor)
 app/classificacao_subtipos.py  subtipo do documento (DANFE, DACTE, NFS-e…) pelos sinais do texto
 app/integrations/   API do ERP: chaves de acesso, envio, resultados e auditoria
 frontend/           telas novas (React + Tailwind)
 web/index.html      telas da versão anterior (Contratos, Configurações e Ajuda)
-tests/              131 testes automáticos
+tests/              340 testes automáticos
 Dockerfile          imagem única: monta o front e roda a API
 deploy/             docker-compose e roteiro da VPS
 ```
@@ -221,8 +229,9 @@ Como o time trabalha (branches, PRs e testes): **[CONTRIBUTING.md](CONTRIBUTING.
 ## Limites (o que este MVP ainda não é)
 
 - **Validado com dados fictícios.** Próximo passo: piloto com documentos reais de um cliente.
-- Login, banco SQLite e segurança são de demonstração, não de produção. Sem criptografia do banco nem política de retenção.
-- Com o Claude ligado, as páginas vão para a API da Anthropic antes de serem anonimizadas; em produção isso exige contrato de tratamento de dados (LGPD).
+- Login, banco SQLite e segurança são de demonstração, não de produção. Ainda faltam uma política de retenção, a troca de chaves e testar a criptografia no Postgres. Os dados de versões antigas só ficam criptografados depois da migração. **Se a chave for perdida, os documentos não podem ser recuperados.**
+- Com a IA ligada, os dados pessoais reconhecidos são escondidos antes do envio, mas **a proteção não pega tudo**. O principal limite são nomes sem pista, como rótulo, CPF ou qualificação: num teste com 40 páginas fictícias, eles apareceram em todas. CPF, telefone, e-mail, endereço e nomes com pista não apareceram nesse teste, que é pequeno e não garante o resultado com documentos reais. Nos planos gratuitos, os provedores podem usar o que recebem: só documentos fictícios. Antes de usar dados reais, faltam a proteção desses nomes, medição com documentos variados, provedores aprovados, contratos e avaliação da LGPD.
+- A imagem protegida não leva logotipos, carimbos e assinaturas, e conferi-la com o OCR levou cerca de 1,6 s a mais por página no notebook. O efeito no acerto da IA ainda precisa ser medido.
 - O XML de exemplo da NFS-e imita o leiaute nacional; falta validar com o XSD oficial e com notas reais. Para NF-e, NFC-e e CT-e a validação XSD existe, mas depende de instalar os esquemas oficiais, e o protocolo do XML não é uma consulta à SEFAZ.
 - Leitura local leva cerca de 2 a 3 segundos por página digitalizada; lotes de milhares de páginas pedem mais de um processador trabalhando ao mesmo tempo.
 - Os avisos ao fornecedor são gerados e registrados, mas o envio é feito pelo e-mail de quem revisa (não há servidor de e-mail).

@@ -1,0 +1,33 @@
+CONCILIA AI - LOGO PARA IMPRESSÃO
+==================================
+
+QUAL ARQUIVO USAR
+- Para imprimir (lona, adesivo, painel, testeira, banner):
+  use os arquivos *_vetor-texto-em-curvas.pdf ou os .svg.
+  São vetor, o texto já está convertido em curvas (não precisa da fonte)
+  e podem ser ampliados para qualquer tamanho sem perder qualidade.
+- Os .png (6000 px, fundo transparente) servem para telas, slides, redes sociais
+  e para quem não consegue abrir vetor. Evite usá-los em impressão grande.
+
+VERSÕES
+- logo-horizontal ............. símbolo + nome, para fundo claro (branco ou cinza bem claro)
+- logo-horizontal-branco ...... símbolo + nome, para fundo escuro (de preferência o azul Noite)
+- simbolo ..................... só o símbolo, para fundo claro
+- simbolo-claro ............... só o símbolo, para fundo escuro
+
+CORES
+Nome      HEX       RGB             CMYK de referência*
+Noite     #0F1E3D   15 / 30 / 61    C75 M51 Y0 K76
+Confere   #2F6BFF   47 / 107 / 255  C82 M58 Y0 K0
+Branco    #FFFFFF   255/255/255     C0 M0 Y0 K0
+
+* O CMYK é só uma conversão de referência. O azul Confere é bem vivo e pode
+  ficar mais apagado na impressão: pedimos prova de cor antes de rodar.
+
+CUIDADOS
+- Não distorcer (sempre redimensionar proporcionalmente), não mudar as cores,
+  não aplicar sombra ou contorno.
+- Deixar uma área livre em volta do logo de pelo menos metade da altura do símbolo.
+- Fonte usada no nome: Plus Jakarta Sans Bold (gratuita, Google Fonts),
+  caso precisem compor outros textos no mesmo estilo.
+- O guia de marca completo está no PDF "Concilia AI - Guia de marca.pdf".

@@ -1,5 +1,6 @@
 """Servidor da Concilia AI: API + telas. Rode com:  uvicorn app.main:app --port 8000"""
 import csv
+import hmac
 import io
 import json
 import re
@@ -8,6 +9,7 @@ from datetime import datetime, timedelta
 from urllib.parse import quote
 
 import pymupdf as fitz
+from PIL import Image
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 
@@ -20,12 +22,17 @@ from . import (
     avaliacao,
     conciliacao,
     config,
+    danfe,
+    ia,
+    notificacoes,
     db,
     fiscal,
     pipeline,
+    protecao_ia,
     seed,
 )
 from . import arquivos as armazenamento
+from . import cofre, originais
 from .fiscal import brl, fmt_cnpj, fmt_data
 from .integrations.admin import router as integracoes_router
 from .integrations.erp import router as erp_router
@@ -35,28 +42,34 @@ MAX_MB = config.MAX_MB  # por arquivo (CONCILIA_MAX_MB no .env); lotes digitaliz
 MAX_BYTES = MAX_MB * 1024 * 1024
 PUBLICAS = {"/api/login", "/api/estado", "/api/sair", "/api/contas"}
 
-# De qual workspace é cada recurso pedido pelo caminho: o middleware confere se ele é da conta do usuário.
-_DONO = [
-    (re.compile(r"^/api/ws/([^/]+)"), None),
-    (re.compile(r"^/api/docs/(\d+)"), "SELECT ws FROM docs WHERE id=?"),
-    (re.compile(r"^/api/envios/(\d+)"), "SELECT ws FROM envios WHERE id=?"),
-    (re.compile(r"^/api/notas/(\d+)"), "SELECT ws FROM notas WHERE id=?"),
-    (re.compile(r"^/api/divergencias/(\d+)"), "SELECT ws FROM divergencias WHERE id=?"),
-    (re.compile(r"^/api/documentos-fiscais/(\d+)"), "SELECT ws FROM documentos_fiscais WHERE id=?"),
-    (re.compile(r"^/api/paginas/(\d+)"), "SELECT e.ws FROM paginas p JOIN envios e ON e.id=p.envio_id WHERE p.id=?"),
-    (re.compile(r"^/api/integracoes/(\d+)"), "SELECT ws FROM integracoes WHERE id=?"),
-]
+# Separação entre empresas: tudo é negado, menos o que está nestas duas listas.
+# 1. Rotas sem um recurso no caminho: cada uma usa a conta de quem entrou (e não o que vem no pedido).
+SEM_RECURSO = {"/api/usuarios", "/api/clientes", "/api/integracoes"}
+# 2. Recursos: de qual workspace é cada um. Um tipo novo de rota precisa entrar aqui; senão, responde 404.
+_DONO = {
+    "docs": "SELECT ws FROM docs WHERE id=?",
+    "envios": "SELECT ws FROM envios WHERE id=?",
+    "notas": "SELECT ws FROM notas WHERE id=?",
+    "divergencias": "SELECT ws FROM divergencias WHERE id=?",
+    "documentos-fiscais": "SELECT ws FROM documentos_fiscais WHERE id=?",
+    "paginas": "SELECT e.ws FROM paginas p JOIN envios e ON e.id=p.envio_id WHERE p.id=?",
+    "integracoes": "SELECT ws FROM integracoes WHERE id=?",
+}
+_RE_WS = re.compile(r"/api/ws/([^/]+)(?:/.*)?", re.S)
+# O número só é aceito na forma normal ("12"), para a conferência e a rota lerem sempre o mesmo registro.
+_RE_RECURSO = re.compile(r"/api/([a-z-]+)/([1-9][0-9]{0,17})(?:/.*)?", re.S)
 
 
 def _workspace_do_caminho(caminho: str) -> str | None:
-    for padrao, sql in _DONO:
-        m = padrao.match(caminho)
-        if m:
-            if sql is None:
-                return m.group(1)
-            r = db.q(sql, (int(m.group(1)),), um=True)
-            return r["ws"] if r else None
-    return None
+    """Workspace do recurso pedido. None = não reconhecido ou não existe: o acesso é negado."""
+    m = _RE_WS.fullmatch(caminho)
+    if m:
+        return m.group(1)
+    m = _RE_RECURSO.fullmatch(caminho)
+    if not m or m.group(1) not in _DONO:
+        return None
+    r = db.q(_DONO[m.group(1)], (int(m.group(2)),), um=True)
+    return r["ws"] if r else None
 
 
 def workspace_da_conta(ws: str, conta_id: str) -> bool:
@@ -65,6 +78,7 @@ def workspace_da_conta(ws: str, conta_id: str) -> bool:
 
 @asynccontextmanager
 async def vida(app):
+    originais.conferir_chave()  # sem a chave certa, o sistema não abre
     seed.semear()
     auth.criar_usuarios_padrao()
     if not trabalhador.is_alive():
@@ -79,19 +93,21 @@ app.include_router(erp_router)
 
 @app.middleware("http")
 async def exigir_login(request: Request, chamar):
-    if (request.url.path.startswith("/api/")
-            and request.url.path not in PUBLICAS
-            and not request.url.path.startswith("/api/erp/v1/")):
+    caminho = request.scope["path"]  # o mesmo texto, já decodificado, que escolhe a rota
+    if (caminho.startswith("/api/")
+            and caminho not in PUBLICAS
+            and not caminho.startswith("/api/erp/v1/")):
         u = auth.usuario_da_requisicao(request)
         conta = auth.conta_do_usuario(u["usuario"]) if u else None
         if not u or not conta:
             return JSONResponse({"detail": "Entre na sua conta para continuar."}, status_code=401)
         u = {**u, "conta_id": conta}
         request.state.usuario = u
-        # Isolamento entre empresas: workspace de outra conta responde como se não existisse.
-        ws = _workspace_do_caminho(request.url.path)
-        if ws and not workspace_da_conta(ws, conta):
-            return JSONResponse({"detail": "Não encontrado."}, status_code=404)
+        # Recurso de outra empresa responde igual a um que não existe.
+        if caminho not in SEM_RECURSO:
+            ws = _workspace_do_caminho(caminho)
+            if not ws or not workspace_da_conta(ws, conta):
+                return JSONResponse({"detail": "Não encontrado."}, status_code=404)
     return await chamar(request)
 
 
@@ -175,7 +191,38 @@ def _doc(did):
 
 
 def _cats(ws):
-    return anonimizar.ativos(db.get_config(ws))
+    return anonimizar.TODAS  # a cópia protegida esconde tudo, sem opção de desligar
+
+
+# ------------------------------------------------------------------ acesso ao original
+def _exigir_dono(request: Request, ws: str):
+    """Segunda conferência, nas rotas que abrem originais: usa a empresa do registro encontrado."""
+    if not workspace_da_conta(ws, request.state.usuario["conta_id"]):
+        raise HTTPException(404, "Não encontrado.")
+
+
+def _registrar_acesso(request: Request, ws: str, corpo: dict, recurso: str, doc_id: int | None = None):
+    """Só revisor ou administrador da empresa, com motivo. O registro é gravado antes de o original sair."""
+    _exigir_dono(request, ws)
+    u = auth.exigir(request, "revisor")
+    motivo = corpo.get("motivo")
+    motivo = motivo.strip()[:500] if isinstance(motivo, str) else ""
+    if len(motivo) < 5:
+        raise HTTPException(400, "Escreva o motivo para ver os dados protegidos.")
+    db.x("INSERT INTO acessos(ws, doc_id, quando, motivo, usuario, login, recurso) VALUES(?,?,?,?,?,?,?)",
+         (ws, doc_id, db.agora(), motivo, u["nome"], u["usuario"], recurso))
+
+
+def _conhecidos(doc_id) -> list[dict]:
+    """Dados já conhecidos do documento inteiro, para esconder também nas outras páginas dele."""
+    d = originais.abrir("docs", db.q("SELECT * FROM docs WHERE id=?", (doc_id,), um=True)) if doc_id else None
+    if not d:
+        return []
+    return originais.extras(d) + [e for p in originais.paginas(d["envio_id"], d["pag_ini"], d["pag_fim"])
+                                  for e in originais.extras(p)]
+
+
+SEM_CACHE = {"Cache-Control": "no-store"}
 
 
 def _j(v, padrao):
@@ -188,9 +235,9 @@ def _j(v, padrao):
 def _doc_publico(d, cats, com_paginas=False):
     out = {k: d[k] for k in ("id", "envio_id", "tipo", "conf", "pag_ini", "pag_fim", "empresa", "status",
                              "duvida", "motivo", "decisao", "criado_em")}
-    out["pessoa"] = d["pessoa"]
-    out["cpf"] = anonimizar.mascarar_texto(d["cpf"] or "", cats) if d["cpf"] else None
-    out["sinais"] = _j(d["sinais"], [])
+    out["pessoa"] = anonimizar.etiqueta("nome") if d["pessoa"] else None
+    out["cpf"] = anonimizar.etiqueta("cpf") if d["cpf"] else None
+    out["sinais"] = _j(originais.mascarar_lista(d["sinais"]), [])
     out["candidatos"] = _j(d["candidatos"], [])
     out["subtipo"] = d.get("subtipo") or "nao_identificado"
     out["subtipo_rotulo"] = ROTULOS_SUBTIPOS.get(out["subtipo"], "Não identificado")
@@ -200,6 +247,8 @@ def _doc_publico(d, cats, com_paginas=False):
     out["subtipo_revisao"] = bool(d.get("subtipo_revisao", 1))
     out["subtipo_manual"] = bool(d.get("subtipo_manual"))
     out["dados"] = _j(d.get("dados"), None)
+    if isinstance(out["dados"], dict) and isinstance(out["dados"].get("campos"), dict):
+        out["dados"]["campos"] = originais.campos_visiveis(out["dados"]["campos"])  # registros antigos
     out["aviso"] = d.get("aviso")
     if com_paginas:
         out["paginas"] = db.q("SELECT id, n, tipo, conf, inicio FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ? ORDER BY n",
@@ -228,8 +277,8 @@ def estado(request: Request):
     if not conta:
         u = None
     return {
-        "claude_configurado": config.claude_configurado(),
-        "modelo": config.MODELO,
+        "claude_configurado": config.ia_configurada(),
+        "modelo": ia.resumo(), "ias": ia.estado(),
         "cadastro_aberto": config.CADASTRO_ABERTO,
         "acesso_livre": config.ACESSO_LIVRE,
         "usuario": {k: u[k] for k in ("usuario", "nome", "perfil")} if u else None,
@@ -289,6 +338,13 @@ def visao(ws: str):
         "ativos": db.q("SELECT * FROM envios WHERE ws=? AND status IN ('fila','processando','pausado','falhou','recebendo') ORDER BY id DESC", (ws,)),
         "recentes": db.q("SELECT * FROM envios WHERE ws=? ORDER BY id DESC LIMIT 5", (ws,)),
     }
+
+
+@app.get("/api/ws/{ws}/notificacoes")
+def listar_notificacoes(ws: str):
+    """Sino do topo: notas com problema, envios que pararam, dúvidas da leitura e IA fora do ar."""
+    _ws(ws)
+    return notificacoes.listar(ws)
 
 
 @app.get("/api/ws/{ws}/contagens")
@@ -374,7 +430,7 @@ def envios(ws: str):
                    FROM envios e WHERE e.ws=? ORDER BY e.id DESC""", (ws,))
 
 
-@app.get("/api/envios/{eid}")
+@app.get("/api/envios/{eid:int}")
 def envio(eid: int):
     e = db.q("SELECT * FROM envios WHERE id=?", (eid,), um=True)
     if not e:
@@ -391,14 +447,14 @@ def envio(eid: int):
             "eventos": db.q("SELECT * FROM eventos WHERE envio_id=? ORDER BY id", (eid,))}
 
 
-@app.post("/api/envios/{eid}/pausar")
+@app.post("/api/envios/{eid:int}/pausar")
 def pausar(request: Request, eid: int):
     auth.exigir(request, "operador")
     db.x("UPDATE envios SET status='pausado' WHERE id=? AND status IN ('fila','processando')", (eid,))
     return {"ok": True}
 
 
-@app.post("/api/envios/{eid}/retomar")
+@app.post("/api/envios/{eid:int}/retomar")
 def retomar(request: Request, eid: int):
     u = auth.exigir(request, "operador")
     ok = pipeline.retomar_envio(eid, f"Retomado por {u['nome']}")
@@ -406,7 +462,7 @@ def retomar(request: Request, eid: int):
     return {"ok": ok}
 
 
-@app.post("/api/envios/{eid}/cancelar")
+@app.post("/api/envios/{eid:int}/cancelar")
 def cancelar(request: Request, eid: int):
     """Para a leitura de vez. As páginas já lidas ficam guardadas, mas o envio não vira documentos."""
     u = auth.exigir(request, "operador")
@@ -416,11 +472,14 @@ def cancelar(request: Request, eid: int):
     if e["status"] not in ("fila", "processando", "pausado", "falhou"):
         raise HTTPException(400, "Este envio já terminou e não pode ser cancelado.")
     db.x("UPDATE envios SET status='cancelado', terminado_em=? WHERE id=?", (db.agora(), eid))
+    # O envio cancelado não vira documentos: libera os arquivos para poderem ser enviados de novo
+    # (sem isso o reenvio caía em "já foi enviado no envio #N" e o arquivo nunca era lido).
+    db.x("DELETE FROM arquivos WHERE envio_id=?", (eid,))
     db.evento(eid, f"Cancelado por {u['nome']} na página {e['feitas'] + 1}.")
     return {"ok": True}
 
 
-@app.post("/api/envios/{eid}/simular-falha")
+@app.post("/api/envios/{eid:int}/simular-falha")
 def simular_falha(request: Request, eid: int):
     auth.exigir(request, "operador")
     db.x("UPDATE envios SET falha_simulada=1 WHERE id=?", (eid,))
@@ -431,10 +490,13 @@ def simular_falha(request: Request, eid: int):
 REVELAR_MINUTOS = 30  # depois de pedir com motivo, o revisor vê as imagens sem máscara por este tempo
 
 
-@app.get("/api/paginas/{pid}/imagem")
+@app.get("/api/paginas/{pid:int}/imagem")
 def imagem(request: Request, pid: int, largura: int = 0, revelar: int = 0):
     p = db.q("SELECT p.*, e.ws FROM paginas p JOIN envios e ON e.id=p.envio_id WHERE p.id=?", (pid,), um=True)
-    if not p or not p["img"]:
+    if not p:
+        raise HTTPException(404, "Página ainda não processada")
+    _exigir_dono(request, p["ws"])
+    if not p["img"]:
         raise HTTPException(404, "Página ainda não processada")
     img = armazenamento.local(p["img"])
     if not img:
@@ -443,29 +505,39 @@ def imagem(request: Request, pid: int, largura: int = 0, revelar: int = 0):
         # Imagem sem máscara só para revisor que registrou o motivo deste documento há pouco (POST /revelar).
         u = auth.exigir(request, "revisor")
         desde = (datetime.now() - timedelta(minutes=REVELAR_MINUTOS)).strftime("%Y-%m-%d %H:%M:%S")
-        if not p["doc_id"] or not db.q("SELECT 1 FROM acessos WHERE doc_id=? AND usuario=? AND quando>=?",
-                                       (p["doc_id"], u["nome"], desde)):
+        # Pelo login, e não pelo nome: duas pessoas podem ter o mesmo nome.
+        if not p["doc_id"] or not db.q("SELECT 1 FROM acessos WHERE recurso=? AND login=? AND quando>=?",
+                                       (f"documento:{p['doc_id']}", u["usuario"], desde)):
             raise HTTPException(403, "Para ver os dados protegidos, informe o motivo no documento.")
-    cats = [] if revelar else _cats(p["ws"])
+        return Response(_jpeg(Image.open(io.BytesIO(armazenamento.ler(p["img"]))), largura),
+                        media_type="image/jpeg", headers=SEM_CACHE)
+    p = originais.abrir("paginas", p)
+    conhecidos = originais.extras(p) + _conhecidos(p["doc_id"])
     # A tela do envio se atualiza a cada 1,5 s: sem guardar a imagem pronta, o servidor redesenharia
-    # cada miniatura toda vez, disputando o processador com o OCR. Versão revelada não é guardada.
-    import hashlib
-    cache = None
-    if not revelar:
-        chave = hashlib.sha1(json.dumps([sorted(cats), p["sensiveis"] or ""]).encode()).hexdigest()[:10]
-        cache = config.DADOS / "miniaturas" / f"{pid}_{largura}_{chave}.jpg"
-        if cache.exists():
-            return Response(cache.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
-    im = anonimizar.mascarar_imagem(img, _j(p["linhas"], []), cats, _j(p["sensiveis"], []))
+    # cada miniatura toda vez, disputando o processador com o OCR. Só a versão mascarada é guardada, e criptografada.
+    marca = hmac.new(auth._segredo(), json.dumps(["v2", conhecidos], sort_keys=True).encode(), "sha256").hexdigest()[:16]
+    cache = config.DADOS / "miniaturas" / f"{pid}_{largura}_{marca}.jpg"
+    jpeg = None
+    if cache.exists():
+        try:
+            jpeg = armazenamento.ler(cache)
+        except cofre.ErroCofre:
+            pass  # cópia estragada: é refeita a partir da página
+    if not jpeg:
+        jpeg = _jpeg(anonimizar.mascarar_imagem(io.BytesIO(armazenamento.ler(p["img"])), _j(p["linhas"], []),
+                                                anonimizar.TODAS, conhecidos), largura)
+        cache.parent.mkdir(exist_ok=True)
+        armazenamento.gravar(cache, jpeg)
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+
+
+def _jpeg(im, largura: int) -> bytes:
+    im = im.convert("RGB")
     if largura:
         im.thumbnail((largura, largura * 2))
     buf = io.BytesIO()
-    im.convert("RGB").save(buf, "JPEG", quality=82)
-    if cache:
-        cache.parent.mkdir(exist_ok=True)
-        cache.write_bytes(buf.getvalue())
-        return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
-    return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    im.save(buf, "JPEG", quality=82)
+    return buf.getvalue()
 
 
 # ------------------------------------------------------------------ pendências (dúvidas da leitura)
@@ -484,7 +556,7 @@ def pendencias(ws: str):
             "limiar": int(db.get_config(ws)["limiar"])}
 
 
-@app.post("/api/docs/{did}/decisao")
+@app.post("/api/docs/{did:int}/decisao")
 def decisao(request: Request, did: int, corpo: dict):
     u = auth.exigir(request, "revisor")
     ws = _doc(did)["ws"]
@@ -497,6 +569,7 @@ def decisao(request: Request, did: int, corpo: dict):
     for d in db.q("""SELECT id FROM docs WHERE ws=? AND status='confirmado'
                      AND (dados IS NULL OR dados LIKE '%"provisorio": true%')""", (ws,)):
         conciliacao.extrair_doc(d["id"])
+    danfe.pendentes(ws)  # DANFE aceito na revisão (ou confirmado agora): grava a nota sem reenviar à fila
     conciliacao.conciliar(ws)
     return resultado
 
@@ -541,17 +614,18 @@ def _decidir(did: int, corpo: dict):
         n = int(corpo.get("pagina", 0))
         if not (d["pag_ini"] < n <= d["pag_fim"]):
             raise HTTPException(400, "Escolha uma página do meio do documento para começar o novo.")
-        p = db.q("SELECT * FROM paginas WHERE envio_id=? AND n=?", (d["envio_id"], n), um=True)
+        p = originais.abrir("paginas", db.q("SELECT * FROM paginas WHERE envio_id=? AND n=?", (d["envio_id"], n), um=True))
+        original = originais.abrir("docs", d)
         db.x("UPDATE paginas SET inicio=1 WHERE id=?", (p["id"],))
         db.x("UPDATE docs SET pag_fim=?, status='confirmado', decisao=?, decidido_em=?, dados=NULL WHERE id=?",
              (n - 1, f"Dividido na página {n}", agora, did))
         tipo_novo = corpo.get("tipo") or p["tipo"] or d["tipo"]
-        novo = db.x("""INSERT INTO docs(envio_id, ws, tipo, conf, pag_ini, pag_fim, pessoa, cpf, empresa, status, duvida,
-                    motivo, sinais, candidatos, sensiveis, criado_em, decidido_em, decisao)
-                    VALUES(?,?,?,?,?,?,?,?,?,'confirmado','tipo',?,?,?,?,?,?,?)""",
-                    (d["envio_id"], d["ws"], tipo_novo, p["conf"], n, d["pag_fim"], p["pessoa"] or d["pessoa"],
-                     p["cpf"] or d["cpf"], p["empresa"] or d["empresa"], f"página {n}", p["sinais"], p["candidatos"],
-                     p["sensiveis"], agora, agora, f"Separado do documento #{did}"))
+        novo = originais.inserir("docs", {
+            "envio_id": d["envio_id"], "ws": d["ws"], "tipo": tipo_novo, "conf": p["conf"], "pag_ini": n,
+            "pag_fim": d["pag_fim"], "empresa": p["empresa"] or d["empresa"], "status": "confirmado", "duvida": "tipo",
+            "motivo": f"página {n}", "sinais": p["sinais"], "candidatos": p["candidatos"], "criado_em": agora,
+            "decidido_em": agora, "decisao": f"Separado do documento #{did}",
+        }, {"pessoa": p["pessoa"] or original["pessoa"], "cpf": p["cpf"] or original["cpf"], "sensiveis": p["sensiveis"]})
         pipeline.reindexar_doc(did)
         pipeline.reindexar_doc(novo)
         return {"ok": True, "msg": f"Pronto. Virou dois documentos, o segundo começa na página {n}."}
@@ -576,12 +650,16 @@ def _decidir(did: int, corpo: dict):
         cfg = db.get_config(e["ws"])
         tipos = db.tipos_ws(e["ws"])
         ex = db.q("SELECT * FROM exemplos WHERE ws=?", (e["ws"],))
-        pags = db.q("SELECT * FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ? ORDER BY n", (d["envio_id"], d["pag_ini"], d["pag_fim"]))
+        pags = originais.paginas(d["envio_id"], d["pag_ini"], d["pag_fim"])
+        conhecidos = _conhecidos(did)
         confs, primeira = [], None
         for p in pags:
-            anterior = db.q("SELECT tipo, pessoa, cpf FROM paginas WHERE envio_id=? AND n=?", (d["envio_id"], p["n"] - 1), um=True)
-            r = analise.analisar(str(armazenamento.local(p["img"]) or ""), p["texto"], tipos, anterior, ex,
-                                 cfg.get("usar_claude") == "1")
+            anterior = originais.pagina_anterior(d["envio_id"], p["n"])
+            png = armazenamento.ler(p["img"]) if p["img"] else None
+            r = analise.analisar(io.BytesIO(png) if png else "", p["texto"], tipos, anterior, ex,
+                                 cfg.get("usar_claude") == "1", _j(p["linhas"], []), str(d["envio_id"]),
+                                 protecao_ia.conhecidos_do_envio(d["envio_id"]))
+            r["sinais"] = [originais.mascarar(s, conhecidos) for s in r["sinais"]]
             db.x("UPDATE paginas SET tipo=?, conf=?, sinais=?, candidatos=?, motor=? WHERE id=?",
                  (r["tipo"], r["conf"], json.dumps(r["sinais"], ensure_ascii=False),
                   json.dumps(r["candidatos"], ensure_ascii=False), r["motor"], p["id"]))
@@ -602,6 +680,7 @@ def _decidir(did: int, corpo: dict):
 def _nota_publica(n):
     out = dict(n)
     out.pop("xml", None)
+    out.pop("privado", None)
     out["cnpj_fmt"] = fmt_cnpj(n["cnpj_prestador"])
     return out
 
@@ -626,7 +705,7 @@ def divergencias(ws: str, status: str = "aberta"):
     return {"divergencias": L, "contagem": contagem}
 
 
-@app.post("/api/divergencias/{did}/decisao")
+@app.post("/api/divergencias/{did:int}/decisao")
 def decidir_divergencia(request: Request, did: int, corpo: dict):
     u = auth.exigir(request, "revisor")
     acao = corpo.get("acao")
@@ -644,7 +723,7 @@ def decidir_divergencia(request: Request, did: int, corpo: dict):
     return r
 
 
-@app.post("/api/divergencias/{did}/aviso")
+@app.post("/api/divergencias/{did:int}/aviso")
 def avisar_fornecedor(request: Request, did: int):
     """Monta o aviso ao fornecedor com a divergência e registra que foi gerado (quem, quando, para quem)."""
     u = auth.exigir(request, "revisor")
@@ -684,13 +763,13 @@ def notas(ws: str):
     return [_nota_publica(n) for n in L]
 
 
-@app.get("/api/notas/{nid}")
+@app.get("/api/notas/{nid:int}")
 def nota(nid: int):
     n = db.q("SELECT * FROM notas WHERE id=?", (nid,), um=True)
     if not n:
         raise HTTPException(404, "Nota não encontrada")
     out = _nota_publica(n)
-    out["tem_xml"] = bool(n["xml"])
+    out["tem_xml"] = bool(n["privado"] or n["xml"])
     out["contrato"] = db.q("SELECT * FROM contratos WHERE id=?", (n["contrato_id"],), um=True) if n["contrato_id"] else None
     out["aditivos"] = []
     if out["contrato"]:
@@ -702,13 +781,18 @@ def nota(nid: int):
     return out
 
 
-@app.get("/api/notas/{nid}/xml")
-def nota_xml(nid: int):
-    n = db.q("SELECT numero, xml FROM notas WHERE id=?", (nid,), um=True)
-    if not n or not n["xml"]:
+@app.post("/api/notas/{nid:int}/xml")
+def nota_xml(request: Request, nid: int, corpo: dict):
+    """O XML é o original completo: exige revisor e motivo, e cada download fica registrado."""
+    n = db.q("SELECT id, ws, numero, xml, privado FROM notas WHERE id=?", (nid,), um=True)
+    if not n:
+        raise HTTPException(404, "Não encontrado.")
+    _exigir_dono(request, n["ws"])
+    if not (n["privado"] or n["xml"]):
         raise HTTPException(404, "Esta nota não veio por XML")
-    return Response(n["xml"], media_type="application/xml",
-                    headers={"Content-Disposition": _anexo(f"NFSe-{n['numero']}.xml")})
+    _registrar_acesso(request, n["ws"], corpo, f"xml da nota:{nid}")
+    return Response(originais.abrir("notas", n)["xml"], media_type="application/xml",
+                    headers={"Content-Disposition": _anexo(f"NFSe-{n['numero']}.xml"), **SEM_CACHE})
 
 
 @app.get("/api/ws/{ws}/contratos")
@@ -812,17 +896,25 @@ def listar_documentos_fiscais(ws: str, modelo: str = ""):
     return db.q(sql, tuple(args))
 
 
-@app.get("/api/documentos-fiscais/{fid}")
+@app.get("/api/documentos-fiscais/{fid:int}")
 def detalhar_documento_fiscal(fid: int):
     d = db.q("SELECT * FROM documentos_fiscais WHERE id=?", (fid,), um=True)
     if not d:
         raise HTTPException(404, "Documento fiscal não encontrado")
-    dados = json.loads(d["dados"])
-    dados["id"] = fid
-    dados["envio_id"] = d["envio_id"]
-    dados["nome_arquivo"] = d["nome_arquivo"]
-    dados["criado_em"] = d["criado_em"]
-    return dados
+    return _fiscal_publico(d, originais.fiscal_visivel(json.loads(d["dados"])))
+
+
+def _fiscal_publico(d: dict, dados: dict) -> dict:
+    return {**dados, **{k: d[k] for k in ("id", "envio_id", "nome_arquivo", "criado_em")}}
+
+
+@app.post("/api/documentos-fiscais/{fid:int}/revelar")
+def revelar_documento_fiscal(request: Request, fid: int, corpo: dict):
+    d = db.q("SELECT * FROM documentos_fiscais WHERE id=?", (fid,), um=True)
+    if not d:
+        raise HTTPException(404, "Não encontrado.")
+    _registrar_acesso(request, d["ws"], corpo, f"documento fiscal:{fid}")
+    return JSONResponse(_fiscal_publico(d, json.loads(originais.abrir("documentos_fiscais", d)["dados"])), headers=SEM_CACHE)
 
 
 # ------------------------------------------------------------------ documentos
@@ -839,15 +931,13 @@ def documentos(ws: str):
     return out
 
 
-@app.get("/api/docs/{did}")
+@app.get("/api/docs/{did:int}")
 def doc(did: int):
     d = _doc(did)
     cats = _cats(d["ws"])
     out = _doc_publico(d, cats, com_paginas=True)
-    pags = db.q("SELECT texto FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ? ORDER BY n", (d["envio_id"], d["pag_ini"], d["pag_fim"]))
-    texto = "\n\n".join(p["texto"] or "" for p in pags)
-    out["texto"] = anonimizar.mascarar_texto(texto, cats, _j(d["sensiveis"], []))
-    out["protegidos"] = len(anonimizar.achar(texto, cats, _j(d["sensiveis"], [])))
+    out["texto"] = originais.texto_visivel(d["envio_id"], d["pag_ini"], d["pag_fim"])
+    out["protegidos"] = out["texto"].count("⟦")
     # Para explicar uma confiança baixa: quais páginas ficaram abaixo do limite e o que a IA observou nelas.
     out["limiar"] = int(db.get_config(d["ws"])["limiar"])
     out["fracas"] = [{"n": p["n"], "conf": p["conf"], "sinais": _j(p["sinais"], [])}
@@ -856,7 +946,7 @@ def doc(did: int):
     return out
 
 
-@app.delete("/api/docs/{did}")
+@app.delete("/api/docs/{did:int}")
 def excluir_documento(request: Request, did: int):
     """Exclui o documento: some das telas, da busca e do ZIP; as imagens das páginas são apagadas do disco.
     As páginas ficam marcadas como 'excluida' para o documento não voltar se o envio for reagrupado."""
@@ -868,8 +958,8 @@ def excluir_documento(request: Request, did: int):
         caminhos = [p["img"]] if p["img"] else []
         caminhos += list((config.DADOS / "miniaturas").glob(f"{p['id']}_*.jpg"))
         armazenamento.apagar(caminhos)  # do disco e do Storage
-    db.x("""UPDATE paginas SET status='excluida', img=NULL, texto=NULL, linhas=NULL, sensiveis=NULL, doc_id=NULL
-            WHERE envio_id=? AND n BETWEEN ? AND ?""", (d["envio_id"], d["pag_ini"], d["pag_fim"]))
+    db.x("""UPDATE paginas SET status='excluida', img=NULL, texto=NULL, linhas=NULL, sensiveis=NULL, pessoa=NULL,
+            cpf=NULL, sinais=NULL, privado=NULL, doc_id=NULL WHERE envio_id=? AND n BETWEEN ? AND ?""", (d["envio_id"], d["pag_ini"], d["pag_fim"]))
     _limpar_extraidos(did)
     db.x("DELETE FROM busca WHERE doc_id=?", (did,))
     db.x("DELETE FROM docs WHERE id=?", (did,))
@@ -879,17 +969,16 @@ def excluir_documento(request: Request, did: int):
     return {"ok": True, "msg": f"{d['tipo']} excluído (páginas {d['pag_ini']}–{d['pag_fim']} do envio #{d['envio_id']})."}
 
 
-@app.post("/api/docs/{did}/revelar")
+@app.post("/api/docs/{did:int}/revelar")
 def revelar(request: Request, did: int, corpo: dict):
-    u = auth.exigir(request, "revisor")
-    d = _doc(did)
-    motivo = (corpo.get("motivo") or "").strip()
-    if len(motivo) < 5:
-        raise HTTPException(400, "Escreva o motivo para ver os dados protegidos.")
-    db.x("INSERT INTO acessos(ws, doc_id, quando, motivo, usuario) VALUES(?,?,?,?,?)",
-         (d["ws"], did, db.agora(), motivo, u["nome"]))
-    pags = db.q("SELECT texto FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ? ORDER BY n", (d["envio_id"], d["pag_ini"], d["pag_fim"]))
-    return {"texto": "\n\n".join(p["texto"] or "" for p in pags), "cpf": d["cpf"]}
+    d = db.q("SELECT * FROM docs WHERE id=?", (did,), um=True)
+    if not d:
+        raise HTTPException(404, "Não encontrado.")
+    _registrar_acesso(request, d["ws"], corpo, f"documento:{did}", did)
+    d = originais.abrir("docs", d)
+    pags = originais.paginas(d["envio_id"], d["pag_ini"], d["pag_fim"])
+    return JSONResponse({"texto": "\n\n".join(p["texto"] or "" for p in pags), "cpf": d["cpf"],
+                         "pessoa": d["pessoa"], "minutos": REVELAR_MINUTOS}, headers=SEM_CACHE)
 
 
 def _anexo(nome: str) -> str:
@@ -917,7 +1006,7 @@ def baixar_tudo(ws: str):
                     headers={"Content-Disposition": f'attachment; filename="concilia-{w["id"]}-documentos.zip"'})
 
 
-@app.get("/api/docs/{did}/pdf")
+@app.get("/api/docs/{did:int}/pdf")
 def pdf_pesquisavel(did: int):
     d = _doc(did)
     return Response(_pdf_doc(d), media_type="application/pdf",
@@ -927,14 +1016,14 @@ def pdf_pesquisavel(did: int):
 def _pdf_doc(d) -> bytes:
     """PDF do documento: a imagem de cada página com o texto do OCR por baixo (pesquisável), dados protegidos escondidos."""
     cats = _cats(d["ws"])
-    pags = db.q("SELECT * FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ? ORDER BY n", (d["envio_id"], d["pag_ini"], d["pag_fim"]))
-    sens = _j(d["sensiveis"], [])
+    conhecidos = _conhecidos(d["id"])
     saida = fitz.open()
-    for p in pags:
-        img = armazenamento.local(p["img"])
-        if not img:
+    for p in originais.paginas(d["envio_id"], d["pag_ini"], d["pag_fim"]):
+        png = armazenamento.ler(p["img"]) if p["img"] else None
+        if not png:
             continue  # imagem perdida: o PDF sai com as páginas que existem
-        im = anonimizar.mascarar_imagem(img, _j(p["linhas"], []), cats, sens)
+        linhas = _j(p["linhas"], [])
+        im = anonimizar.mascarar_imagem(io.BytesIO(png), linhas, cats, conhecidos)
         s = 0.5
         largura, altura = im.width, im.height
         # JPEG em até 1400 px: o PDF fica ~50x menor que PNG em resolução cheia e o texto continua legível.
@@ -945,8 +1034,7 @@ def _pdf_doc(d) -> bytes:
         foto.save(buf, "JPEG", quality=72, optimize=True)
         pg = saida.new_page(width=largura * s, height=altura * s)
         pg.insert_image(pg.rect, stream=buf.getvalue())
-        for ln in _j(p["linhas"], []):
-            t = anonimizar.mascarar_texto(ln.get("text", ""), cats, sens)
+        for ln, t in zip(linhas, anonimizar.mascarar_linhas(linhas, cats, conhecidos)):
             x0, y0, x1, y1 = ln["box"]
             tam = max(4, (y1 - y0) * s * 0.75)
             try:
@@ -975,7 +1063,7 @@ def busca(ws: str, q: str = ""):
         if not d:
             continue
         item = _doc_publico(d, cats)
-        item["trecho"] = _destacar(anonimizar.mascarar_texto(r["trecho"], cats, _j(d["sensiveis"], [])), termos)
+        item["trecho"] = _destacar(originais.mascarar(r["trecho"], _conhecidos(d["id"])) or "", termos)
         out.append(item)
     return out
 
@@ -1056,9 +1144,10 @@ def relatorio(ws: str, tipo: str = "divergencias"):
         for t in db.q("SELECT * FROM trilha WHERE ws=? ORDER BY id", (ws,)):
             wr.writerow([t["quando"], t["usuario"], t["texto"]])
     elif tipo == "acessos":
-        wr.writerow(["Quando", "Quem", "Documento", "Motivo"])
+        wr.writerow(["Quando", "Quem", "Login", "O que foi visto", "Motivo"])
         for a in db.q("SELECT * FROM acessos WHERE ws=? ORDER BY id", (ws,)):
-            wr.writerow([a["quando"], a.get("usuario") or "", a["doc_id"], a["motivo"]])
+            wr.writerow([a["quando"], a.get("usuario") or "", a.get("login") or "",
+                         a.get("recurso") or f"documento:{a['doc_id']}", a["motivo"]])
     else:
         wr.writerow(["Documento", "Envio", "Tipo", "Empresa", "Páginas", "Confiança", "Situação", "Decisão humana"])
         for d in db.q("SELECT * FROM docs WHERE ws=? ORDER BY id", (ws,)):
@@ -1074,7 +1163,7 @@ def relatorio(ws: str, tipo: str = "divergencias"):
 def ler_config(ws: str):
     _ws(ws)
     return {"config": db.get_config(ws), "tipos": db.tipos_ws(ws),
-            "claude_configurado": config.claude_configurado(), "modelo": config.MODELO,
+            "claude_configurado": config.ia_configurada(), "modelo": ia.resumo(), "ias": ia.estado(),
             "acessos": db.q("SELECT COUNT(*) c FROM acessos WHERE ws=?", (ws,), um=True)["c"]}
 
 
@@ -1083,7 +1172,7 @@ def salvar_config(request: Request, ws: str, corpo: dict):
     _ws(ws)
     auth.exigir(request, "admin")
     for k, v in corpo.items():
-        if k in ("cpf", "banco", "saude", "endereco", "contato", "usar_claude"):
+        if k == "usar_claude":  # o que fica escondido não é configurável (db.get_config)
             db.set_config(ws, k, "1" if v in (True, 1, "1") else "0")
         elif k in ("limiar", "tolerancia"):
             try:

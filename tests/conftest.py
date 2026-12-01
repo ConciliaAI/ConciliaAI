@@ -1,4 +1,5 @@
 """Os testes da plataforma usam uma pasta de dados temporária (nunca a pasta dados/ real)."""
+import base64
 import os
 import secrets
 import sys
@@ -7,7 +8,12 @@ from pathlib import Path
 
 os.environ["CONCILIA_DADOS"] = tempfile.mkdtemp(prefix="concilia-teste-")
 os.environ["CONCILIA_SEGREDO"] = "segredo-de-teste"
-os.environ["ANTHROPIC_API_KEY"] = ""  # testes sempre usam a leitura local
+os.environ["CONCILIA_CHAVE_DADOS"] = base64.b64encode(secrets.token_bytes(32)).decode()  # vale só nesta execução
+# Testes sempre usam a leitura local. Um espaço (e não texto vazio) impede o .env de preencher a chave.
+for _p in ("GEMINI", "MISTRAL", "OPENROUTER"):
+    os.environ[f"{_p}_API_KEY"] = " "
+for _v in ("CONCILIA_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "CONCILIA_IA_ORDEM"):
+    os.environ[_v] = " "
 # Senhas próprias dos testes (as do .env, usadas no sistema de verdade, não valem aqui).
 for _u in ("admin", "revisor", "operador"):
     os.environ[f"CONCILIA_SENHA_{_u.upper()}"] = f"{_u}123"

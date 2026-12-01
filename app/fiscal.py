@@ -3,7 +3,7 @@
 - XML: lê o leiaute nacional da NFS-e (NFSe/infNFSe/DPS) e o XML de demonstração do gerador sintético,
   procurando os campos pelo nome da tag (sem depender de namespace).
 - PDF: o texto da página (do PDF ou do OCR) passa por regras de rótulo ("Valor mensal: ...").
-  Com a chave do Claude, o texto vai também para o modelo, que devolve os campos em JSON.
+  Com uma chave de IA (ver app/ia.py), o texto vai também para o modelo, que devolve os campos em JSON.
 """
 import json
 import re
@@ -347,10 +347,10 @@ def _schema(tipo: str) -> dict:
             "required": campos, "additionalProperties": False}
 
 
-def extrair_claude(tipo: str, texto: str) -> dict:
-    import anthropic
-
-    prompt = f"""Extraia os campos deste documento ({tipo}) de um fornecedor terceirizado.
+def _prompt_extracao(tipo: str, texto: str) -> str:
+    """texto já chega protegido (protecao_ia.proteger_texto)."""
+    return f"""Extraia os campos deste documento ({tipo}) de um fornecedor terceirizado.
+Os dados pessoais foram trocados por códigos entre colchetes, como [PESSOA_3F9A1C20]. Não tente descobrir o que são.
 Regras: copie os valores como aparecem no documento. Datas no formato AAAA-MM-DD. Valores em reais só com números e ponto decimal (ex.: 4800.00).
 CNPJ só com os 14 dígitos. Competência no formato AAAA-MM. Use texto vazio quando o campo não existir no documento.
 cnpj_prestador é o da empresa contratada (quem presta o serviço e emite a nota); cnpj_tomador é o da contratante.
@@ -358,18 +358,21 @@ cnpj_prestador é o da empresa contratada (quem presta o serviço e emite a nota
 <documento>
 {(texto or '')[:12000]}
 </documento>"""
-    resp = anthropic.Anthropic().messages.create(
-        model=config.MODELO, max_tokens=4000,
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": _schema(tipo)}},
-        messages=[{"role": "user", "content": prompt}])
-    from .analise import registrar_uso
-    registrar_uso("extracao", resp)
-    if resp.stop_reason in ("refusal", "max_tokens"):
-        raise RuntimeError(f"resposta incompleta ({resp.stop_reason})")
-    d = json.loads(next(b.text for b in resp.content if b.type == "text"))
+
+
+def extrair_ia(tipo: str, texto: str, escopo: str = "", conhecidos=()) -> tuple[dict, str]:
+    """Campos extraídos pela IA do rodízio (app/ia.py), já normalizados. Devolve (campos, provedor).
+
+    O texto inteiro é protegido antes do corte de tamanho, para um dado não ser partido ao meio."""
+    from . import ia, protecao_ia
+    seguro = protecao_ia.proteger_texto(texto, escopo, conhecidos)
+    d, provedor = ia.gerar_json(_prompt_extracao(tipo, seguro), _schema(tipo))
+    campos = set(_schema(tipo)["properties"])
     out = {}
     for k, v in d.items():
-        v = (v or "").strip()
+        if k not in campos or isinstance(v, (dict, list)) or protecao_ia.tem_codigo(v):
+            continue  # campo com dado protegido: vale a leitura local, que usa o texto original
+        v = str(v if v is not None else "").strip()
         if not v:
             continue
         if k.startswith("cnpj"):
@@ -382,18 +385,24 @@ cnpj_prestador é o da empresa contratada (quem presta o serviço e emite a nota
             v = competencia(v)
         if v not in (None, ""):
             out[k] = v
-    return out
+    return out, provedor
 
 
-def extrair(tipo: str, texto: str, usar_claude: bool = False) -> tuple[dict, str]:
-    """Campos do documento e o motor usado. Regras locais preenchem o que o Claude deixar vazio."""
+def extrair(tipo: str, texto: str, usar_claude: bool = False, escopo: str = "", conhecidos=()) -> tuple[dict, str]:
+    """Campos do documento e o motor usado. Regras locais preenchem o que a IA deixar vazio.
+
+    Se a proteção dos dados falhar, nada é enviado e protecao_ia.FalhaProtecao sobe para quem chamou."""
+    from .protecao_ia import FalhaProtecao
+
     local = extrair_local(tipo, texto)
-    if usar_claude and config.claude_configurado():
+    if usar_claude and config.ia_configurada():
         try:
-            dados = extrair_claude(tipo, texto)
+            dados, provedor = extrair_ia(tipo, texto, escopo, conhecidos)
             for k, v in local.items():
                 dados.setdefault(k, v)
-            return dados, "claude"
+            return dados, provedor
+        except FalhaProtecao:
+            raise
         except Exception:
             pass
     return local, "local"

@@ -44,11 +44,11 @@ def test_imagem_sem_mascara_exige_revisor_e_motivo(cliente, envio):
     assert cliente.get(f"/api/paginas/{envio['pagina']['id']}/imagem").status_code == 200  # com máscara: livre
 
 
-def test_busca_mascara_cpf_mesmo_com_termo_no_meio(cliente, envio):
+def test_busca_nao_guarda_nem_encontra_pelo_cpf(cliente, envio):
     entrar(cliente, "operador")
-    r = cliente.get(f"/api/ws/{WS}/busca", params={"q": "654"}).json()
-    assert r, "a busca devia achar o contrato"
-    assert all("321.654.987-00" not in x["trecho"] and "654.987" not in x["trecho"] for x in r)
+    assert cliente.get(f"/api/ws/{WS}/busca", params={"q": "654"}).json() == []
+    assert cliente.get(f"/api/ws/{WS}/busca", params={"q": "conservacao"}).json(), "a busca devia achar o contrato"
+    assert not any("654.987" in r["texto"] for r in db.q("SELECT texto FROM busca WHERE ws=?", (WS,)))
 
 
 def test_destaque_da_busca():
@@ -149,3 +149,39 @@ def test_cancelar_envio_e_resultado_na_lista(cliente, envio):
     lista = {e["id"]: e for e in cliente.get(f"/api/ws/{WS}/envios").json()}
     assert lista[envio["contrato"]["envio_id"]]["documentos"] >= 1
     assert "duvidas" in lista[eid]
+
+
+def test_arquivo_de_envio_cancelado_pode_ser_reenviado(cliente):
+    entrar(cliente, "operador")
+    conteudo = nota_xml("88001", "11222333000181", 1234.56)
+    arq = [("arquivos", ("nota-cancelada.xml", conteudo, "application/xml"))]
+    # Envio pausado com o arquivo já registrado (como fica quando alguém cancela no meio da leitura).
+    eid = db.x("INSERT INTO envios(ws, nome, origem, criado_em, status, total, feitas) VALUES(?,?,?,?, 'pausado', 1, 0)",
+               (WS, "nota-cancelada.xml", "teste", db.agora()))
+    db.x("INSERT INTO arquivos(ws, sha256, envio_id, nome) VALUES(?,?,?,?)",
+         (WS, pipeline.hashlib.sha256(conteudo).hexdigest(), eid, "nota-cancelada.xml"))
+    assert cliente.post(f"/api/envios/{eid}/cancelar").status_code == 200
+    novo = cliente.post(f"/api/ws/{WS}/envios", files=arq).json()["id"]
+    e = cliente.get(f"/api/envios/{novo}").json()
+    assert not any("já foi enviado" in ev["texto"] for ev in e["eventos"])
+
+
+def test_danfe_com_conta_errada_vai_para_revisao(cliente):
+    """DANFE com total que não fecha não pode passar direto: vai para a Revisão humana com o motivo."""
+    from pathlib import Path
+    pasta = Path(__file__).resolve().parent.parent / "casos-de-teste" / "danfes-300"
+    arquivo = pasta / "DANFE_001075_023.pdf"  # total da nota difere da soma dos itens
+    if not arquivo.exists():
+        pytest.skip("casos de teste de DANFE não gerados (ferramentas/gerar_300_danfes.py)")
+    entrar(cliente, "operador")
+    r = cliente.post(f"/api/ws/{WS}/envios", files=[("arquivos", (arquivo.name, arquivo.read_bytes(), "application/pdf"))])
+    e = esperar(cliente, r.json()["id"])
+    doc = next(d for d in e["docs"] if d["tipo"] == "Nota fiscal de produto (NF-e)")
+    assert doc["status"] == "revisao" and doc["duvida"] == "conferencia"
+    assert "Total da nota" in doc["motivo"]
+    entrar(cliente, "revisor")
+    assert any(p["id"] == doc["id"] for p in cliente.get(f"/api/ws/{WS}/pendencias").json()["pendencias"])
+    # Aceito pela pessoa: fica confirmado e não volta para a fila.
+    assert cliente.post(f"/api/docs/{doc['id']}/decisao", json={"acao": "confirmar"}).status_code == 200
+    assert db.q("SELECT status FROM docs WHERE id=?", (doc["id"],), um=True)["status"] == "confirmado"
+    assert db.q("SELECT COUNT(*) c FROM documentos_fiscais WHERE envio_id=?", (r.json()["id"],), um=True)["c"] == 1

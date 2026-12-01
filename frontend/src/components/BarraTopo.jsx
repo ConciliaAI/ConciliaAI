@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import Icone from './Icone'
 import SeletorWorkspace from './SeletorWorkspace'
+import SinoNotificacoes from './SinoNotificacoes'
 
 const PERFIS = { admin: 'Administrador', revisor: 'Revisor', operador: 'Operador' }
 
@@ -9,7 +10,7 @@ function iniciais(nome = '') {
 }
 
 // Medidas do Figma: barra de 72 de altura; busca 420x48 a 16 da borda; sino 48; avatar 44.
-export default function BarraTopo({ usuario, clientes = [], ws, aoTrocar, alertas = 0, aoBuscar, aoAbrirMenu }) {
+export default function BarraTopo({ usuario, clientes = [], ws, aoTrocar, aoBuscar, aoAbrirMenu }) {
   const [termo, setTermo] = useState('')
   const segundaLinha = PERFIS[usuario?.perfil] === usuario?.nome ? `@${usuario?.usuario}` : PERFIS[usuario?.perfil] || usuario?.perfil
   return (
@@ -26,11 +27,7 @@ export default function BarraTopo({ usuario, clientes = [], ws, aoTrocar, alerta
       </form>
       <div className="ml-auto flex items-center gap-2.5">
         {clientes.length > 0 && <SeletorWorkspace clientes={clientes} ws={ws} aoTrocar={aoTrocar} podeCriar={usuario?.perfil === 'admin'} />}
-        <button className="relative grid size-12 place-items-center rounded-full border border-borda text-noite hover:bg-papel"
-                aria-label={alertas > 0 ? `Notificações: ${alertas} pendente(s)` : 'Notificações'}>
-          <Icone nome="sino" className="size-5" />
-          {alertas > 0 && <span className="absolute top-3 right-3.5 size-2 rounded-full bg-erro ring-2 ring-white" />}
-        </button>
+        <SinoNotificacoes ws={ws} />
         <div className="flex items-center gap-2.5">
           <span className="grid size-11 place-items-center rounded-full bg-confere text-[0.8125rem] font-bold text-white">{iniciais(usuario?.nome)}</span>
           <div className="hidden leading-tight sm:block">

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import VerOriginal from '../components/VerOriginal'
 
 const MODELOS = { '55': 'NF-e · Produto', '65': 'NFC-e · Consumidor', '57': 'CT-e · Transporte' }
 const ROTULOS = {
@@ -56,8 +57,9 @@ function voltar() {
   window.location.hash = 'fiscais'
 }
 
-export default function Fiscais({ ws, id }) {
+export default function Fiscais({ ws, id, perfil }) {
   const [dados, setDados] = useState(null)
+  const [original, setOriginal] = useState(null) // some ao sair da tela ou ao esconder
   const [erro, setErro] = useState('')
   const [modelo, setModelo] = useState('')
 
@@ -65,6 +67,7 @@ export default function Fiscais({ ws, id }) {
     if (!ws && !id) return
     let ativo = true
     setDados(null)
+    setOriginal(null)
     setErro('')
     const url = id ? `/api/documentos-fiscais/${id}` :
       `/api/ws/${ws}/documentos-fiscais${modelo ? `?modelo=${modelo}` : ''}`
@@ -112,7 +115,7 @@ export default function Fiscais({ ws, id }) {
     <p className="text-xs text-apoio">Importação XML não comprova autorização, autenticidade ou situação atual na SEFAZ.</p>
   </div>
 
-  const d = dados
+  const d = original || dados
   const campos = d.campos || {}
   const resumo = ['numero', 'serie', 'emissao', 'natureza_operacao', 'valor_total', 'valor_receber', 'chave_acesso', 'status_chave']
   const participantes = ['emitente', 'destinatario', 'remetente', 'expedidor', 'recebedor', 'tomador']
@@ -134,6 +137,12 @@ export default function Fiscais({ ws, id }) {
       <h1 className="text-3xl font-bold">{MODELOS[d.modelo] || d.tipo} nº {legivel(campos.numero)}</h1>
       <p className="mt-1 text-sm text-apoio">Arquivo: {d.nome_arquivo} · Leiaute {d.versao || 'não informado'} · Modelo {d.modelo}</p>
     </header>
+    {(perfil === 'revisor' || perfil === 'admin') && (original
+      ? <p className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-ambar-fundo px-4 py-3 text-sm text-ambar-texto" role="status">
+          Você está vendo o original. O acesso foi registrado.
+          <button type="button" onClick={() => setOriginal(null)} className="font-bold underline">Esconder de novo</button>
+        </p>
+      : <VerOriginal url={`/api/documentos-fiscais/${id}/revelar`} aoAbrir={setOriginal} />)}
     <Secao titulo="Validação e situação fiscal">
       <p className="text-sm">Esquema XSD: <b>{d.validacao?.xsd || 'não executado'}</b> · {d.validacao?.motivo_xsd}</p>
       <p className="mt-2 text-sm">Protocolo informado no arquivo: <b>{legivel(d.protocolo?.codigo)}</b> · {legivel(d.protocolo?.mensagem)}</p>

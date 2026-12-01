@@ -13,7 +13,7 @@ Plataforma que recebe lotes digitalizados grandes e misturados (TIFF multipágin
 | Classificação por tipo | Documentos; Acerto da IA mede contra o gabarito |
 | OCR pesquisável | Busca (ex.: *limpeza*, *CTR-001*) e "Baixar PDF pesquisável" no documento |
 | Confiança e fila de revisão | Barra de confiança em cada documento; abaixo de 75% vai para **Dúvidas da leitura** |
-| Diferenciais | Simular queda (retomada), dados protegidos (anonimização), Claude multimodal com chave |
+| Diferenciais | Simular queda (retomada), dados protegidos (anonimização), IA multimodal (Gemini) com chave |
 
 ## Como abrir
 
@@ -30,6 +30,8 @@ O navegador abre em http://127.0.0.1:8000. Na primeira vez ele instala o que pre
 | revisor | revisor123 | enviar, decidir pendências, ver dados protegidos |
 | operador | operador123 | enviar e consultar |
 
+**Chave de criptografia:** o `iniciar.bat` ou o `iniciar.sh` cria `CONCILIA_CHAVE_DADOS` no `.env` na primeira vez. Guarde uma cópia segura da chave: **se ela for perdida, os documentos não podem ser recuperados**. Com banco compartilhado, todos usam a mesma chave. Veja [docs/CRIPTOGRAFIA.md](docs/CRIPTOGRAFIA.md).
+
 Para trocar as senhas, coloque no `.env`: `CONCILIA_SENHA_ADMIN=...` (vale ao reabrir o sistema). Troque sempre antes de compartilhar um link público.
 
 ## Demonstração rápida (lote fictício)
@@ -41,15 +43,17 @@ Para trocar as senhas, coloque no `.env`: `CONCILIA_SENHA_ADMIN=...` (vale ao re
 5. Em **Divergências**, aprove ou rejeite as notas que não batem com o contrato.
 6. Em **Busca**, procure *limpeza* ou *CTR-002*. Em **Acerto da IA**, gere um lote com gabarito e mostre os números.
 
-O processamento usa a CPU do computador: conte uns 2 a 3 segundos por página digitalizada sem a chave do Claude.
+O processamento usa a CPU do computador: conte uns 2 a 3 segundos por página digitalizada sem a chave do Gemini.
 
-## Ligar o Claude (IA multimodal)
+## Ligar a IA (Gemini, plano gratuito)
 
-1. Copie `.env.exemplo` para `.env`.
-2. Cole a chave: `ANTHROPIC_API_KEY=sk-ant-...`
+1. Crie uma chave grátis em https://aistudio.google.com/apikey (conta Google).
+2. Copie `.env.exemplo` para `.env` e cole a chave: `GEMINI_API_KEY=...`
 3. Feche e abra o **iniciar.bat** de novo.
 
-Com a chave, cada página é lida pelo Claude (`claude-opus-5-5`) olhando **a imagem e o texto juntos**. Sem a chave, ou se o Claude falhar, a página usa a leitura local (OCR + regras), e isso fica anotado nos sinais da página.
+Com a chave, cada página é lida pelo Gemini (`gemini-3.8-flash`, troque com `GEMINI_MODELO`) olhando **a imagem e o texto juntos**. Antes do envio, os dados pessoais reconhecidos viram códigos, e a imagem leva só as linhas liberadas. Se essa proteção falhar, nada é enviado, e a página vai para a revisão. Sem a chave, ou se o Gemini falhar (por exemplo, no limite de requisições por minuto do plano gratuito), a página usa a leitura local (OCR + regras), e isso fica anotado nos sinais da página.
+
+**Atenção:** no plano gratuito o Google pode usar o que é enviado para melhorar os produtos dele. A proteção pode deixar passar alguns dados, principalmente nomes sem rótulo. Use só documentos de teste (as DANFEs geradas), nunca documento real de cliente.
 
 ## Onde fica cada coisa
 
@@ -94,16 +98,3 @@ Com o sistema aberto, rode num segundo terminal:
 
 Ele mostra um endereço `https://….trycloudflare.com`. O link funciona enquanto o notebook e os dois programas estiverem abertos e muda a cada vez. Antes, troque as senhas no `.env`. O `cloudflared.exe` oficial fica em github.com/cloudflare/cloudflared (versão Windows amd64).
 
-## Medir o custo real da IA (Claude)
-
-Com a chave no `.env` (`ANTHROPIC_API_KEY=...`), rode:
-
-```bash
-# Linux:
-.venv/bin/python ferramentas/medir_custo_ia.py --paginas 10 --modelos opus,sonnet,haiku --dolar 5.40
-
-# Windows:
-.venv\Scripts\python.exe ferramentas\medir_custo_ia.py --paginas 10 --modelos opus,sonnet,haiku --dolar 5.40
-```
-
-Ele faz chamadas reais (pagas, centavos) com as páginas do lote digitalizado, soma os tokens que a API informa em cada resposta e mostra o custo por página e por 1 mil, 10 mil e 100 mil páginas, com e sem o modo "só as duvidosas". O resultado fica em `casos-de-teste/custo-ia-medido.json`. Preços usados (US$ por milhão de tokens, entrada/saída): Opus 5.5 4/20, Sonnet 5.5 2/10, Haiku 5.5 0,10/0,50.
