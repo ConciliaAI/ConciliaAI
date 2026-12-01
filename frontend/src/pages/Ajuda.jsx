@@ -14,7 +14,7 @@ const CAMINHO = [
 const RECURSOS = [
   ['Um workspace por cliente', 'Sua empresa tem uma conta e cria um workspace para cada cliente. Troque de cliente na barra do topo; uma empresa nunca vê os dados de outra.', 'novo-workspace'],
   ['Notas em XML', 'NFS-e é conferida contra o contrato. NF-e, NFC-e e CT-e são lidos direto do XML, sem OCR, e ficam em XML fiscais.', 'fiscais'],
-  ['Dados protegidos', 'CPF, conta, saúde, endereço e contato ficam escondidos na tela, na busca, nas imagens e nos PDFs. Ver o original exige motivo.', 'config?aba=protegidos'],
+  ['Dados protegidos', 'Documentos pessoais, conta, saúde, endereço, contato e nomes reconhecidos ficam escondidos na tela, na busca, nas imagens e nos PDFs. Alguns podem escapar. Ver o original exige motivo.', 'config?aba=protegidos'],
   ['Integração com ERP', 'O ERP do cliente envia documentos e busca os resultados pela API, com uma chave por workspace.', 'config?aba=erp'],
   ['Retomada após falha', 'Cada página é salva ao terminar. Se a conexão cair ou o programa fechar, a leitura continua da próxima página.', 'enviar'],
   ['Acerto medido', 'Um lote de teste com gabarito mede a separação dos documentos e a conferência das notas.', 'config?aba=acerto'],

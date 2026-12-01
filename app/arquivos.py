@@ -5,17 +5,20 @@ também vai para um bucket privado do Storage (em segundo plano, sem atrasar a l
 computador que não tem o arquivo o busca no Storage na primeira vez que precisar. Sem essa configuração,
 tudo fica só no disco, como antes.
 
+Os arquivos são gravados criptografados (app/cofre.py), no disco e no Storage: use gravar() e ler(), nunca
+write_bytes/read_bytes. Um arquivo antigo, ainda sem criptografia, continua legível até rodar
+scripts/criptografar_dados.py.
+
 No banco os arquivos são guardados pela chave relativa à pasta de dados ("paginas/12_0001.png"), que vale
 em qualquer computador. Caminhos absolutos antigos ("C:/.../dados/paginas/12_0001.png") também funcionam.
 """
 import logging
-import mimetypes
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
-from . import config
+from . import cofre, config
 
 log = logging.getLogger("concilia.arquivos")
 
@@ -45,6 +48,29 @@ def chave(caminho) -> str | None:
 def caminho_local(c) -> Path | None:
     k = chave(c)
     return config.DADOS / k if k else (Path(c) if c else None)
+
+
+# ------------------------------------------------------------------ conteúdo criptografado
+def _contexto(caminho) -> str:
+    """Prende o conteúdo ao próprio arquivo: copiado por cima de outro, ele não abre."""
+    return f"arquivo:{chave(caminho) or Path(str(caminho)).name}"
+
+
+def gravar(caminho, conteudo: bytes):
+    """Grava criptografado. A troca é feita de uma vez: uma queda no meio não deixa o arquivo pela metade."""
+    destino = Path(caminho)
+    temporario = destino.with_name(destino.name + ".parcial")
+    temporario.write_bytes(cofre.cifrar(conteudo, _contexto(destino)))
+    temporario.replace(destino)
+
+
+def ler(caminho) -> bytes | None:
+    """Conteúdo original do arquivo (do disco ou do Storage), só na memória. None se não existir."""
+    arq = local(caminho)
+    if not arq or not arq.exists():
+        return None
+    conteudo = arq.read_bytes()
+    return cofre.decifrar(conteudo, _contexto(arq)) if cofre.cifrado(conteudo) else conteudo
 
 
 # ------------------------------------------------------------------ HTTP do Storage
@@ -79,16 +105,21 @@ def garantir_bucket():
     _bucket_pronto.set()
 
 
-def _subir(local: Path, k: str):
+def _subir(local: Path, k: str) -> bool:
+    """Manda o arquivo como está no disco (criptografado). Devolve se o Storage aceitou."""
     try:
+        conteudo = local.read_bytes()
+        if not cofre.cifrado(conteudo):  # arquivo antigo: nunca sobe aberto
+            conteudo = cofre.cifrar(conteudo, _contexto(k))
         garantir_bucket()
-        tipo = mimetypes.guess_type(local.name)[0] or "application/octet-stream"
-        r = _requisicao("POST", _objeto(k), content=local.read_bytes(),
-                        headers={"Content-Type": tipo, "x-upsert": "true"})
-        if r.status_code not in (200, 201):
-            log.warning("Storage recusou %s (%s): %s", k, r.status_code, r.text[:200])
+        r = _requisicao("POST", _objeto(k), content=conteudo,
+                        headers={"Content-Type": "application/octet-stream", "x-upsert": "true"})
+        if r.status_code in (200, 201):
+            return True
+        log.warning("Storage recusou %s (%s): %s", k, r.status_code, r.text[:200])
     except Exception as erro:  # sem rede: o arquivo continua no disco e a plataforma segue
         log.warning("Não foi possível enviar %s ao Storage: %s", k, erro)
+    return False
 
 
 def enviar(caminho, esperar=False):

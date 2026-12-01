@@ -14,7 +14,7 @@ import pymupdf
 import pytest
 from PIL import Image, ImageDraw
 
-from app import analise, conciliacao, db, fiscal, ia, main, ocr, pipeline, protecao_ia, seed
+from app import analise, conciliacao, db, fiscal, ia, main, ocr, originais, pipeline, protecao_ia, seed
 from app.protecao_ia import FalhaProtecao, Protetor
 
 NOME, CPF = "Maria Ficticia Silva", "123.456.789-09"
@@ -264,7 +264,9 @@ def test_quatro_caminhos_protegidos(rede, ws):
     c = db.q("SELECT * FROM contratos WHERE ws=?", (ws,), um=True)
     assert (c["numero"], c["valor_mensal"], c["cnpj_prestador"]) == ("CT-2026-001", 10000.0, "11222333000181")
     assert c["nome_prestador"] == "Limpa Ficticia ME"
-    assert docs[0]["pessoa"] == NOME and docs[0]["cpf"] == CPF
+    assert docs[0]["pessoa"] is None and docs[0]["cpf"] is None  # o original fica só na parte criptografada
+    original = originais.abrir("docs", docs[0])
+    assert original["pessoa"] == NOME and original["cpf"] == CPF
     gravado = json.dumps([db.q("SELECT pessoa, cpf, empresa, sinais, sensiveis FROM paginas WHERE envio_id=?", (eid,)),
                           docs, c], ensure_ascii=False)
     assert not protecao_ia.tem_codigo(gravado)

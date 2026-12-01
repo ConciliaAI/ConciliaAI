@@ -224,7 +224,7 @@ def _tirar_codigos(dados: dict, texto: str) -> dict:
     return dados
 
 
-def analisar_ia(png: str, texto: str, tipos: list[dict], anterior: dict | None, linhas: list[dict] | None = None,
+def analisar_ia(png, texto: str, tipos: list[dict], anterior: dict | None, linhas: list[dict] | None = None,
                 escopo: str = "", conhecidos=()) -> dict:
     """Protege os dados e pergunta à primeira IA disponível do rodízio (app/ia.py). Sem proteção, não há pedido:
     protecao_ia.FalhaProtecao sobe para quem chamou."""

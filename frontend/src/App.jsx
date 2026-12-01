@@ -109,7 +109,7 @@ export default function App() {
   else if (rota === 'contratos') pagina = <Contratos ws={ws} />
   else if (rota === 'relatorios') pagina = <Relatorios ws={ws} cliente={cliente?.nome} />
   else if (rota === 'fiscais') pagina = <Fiscais key="lista-fiscais" ws={ws} />
-  else if (rota.startsWith('fiscal-')) pagina = <Fiscais key={rota} ws={ws} id={+rota.split('-')[1]} />
+  else if (rota.startsWith('fiscal-')) pagina = <Fiscais key={rota} ws={ws} id={+rota.split('-')[1]} perfil={estado.usuario.perfil} />
   else if (rota === 'config') pagina = <Configuracoes key={window.location.hash} ws={ws} cliente={cliente} conta={estado.conta} usuario={estado.usuario} />
   else if (rota === 'ajuda') pagina = <Ajuda />
   else pagina = <Dashboard ws={ws} perfil={estado.usuario.perfil} aoMudar={atualizarContagens} />

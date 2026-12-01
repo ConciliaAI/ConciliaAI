@@ -30,6 +30,8 @@ O navegador abre em http://127.0.0.1:8000. Na primeira vez ele instala o que pre
 | revisor | revisor123 | enviar, decidir pendências, ver dados protegidos |
 | operador | operador123 | enviar e consultar |
 
+**Chave de criptografia:** o `iniciar.bat` ou o `iniciar.sh` cria `CONCILIA_CHAVE_DADOS` no `.env` na primeira vez. Guarde uma cópia segura da chave: **se ela for perdida, os documentos não podem ser recuperados**. Com banco compartilhado, todos usam a mesma chave. Veja [docs/CRIPTOGRAFIA.md](docs/CRIPTOGRAFIA.md).
+
 Para trocar as senhas, coloque no `.env`: `CONCILIA_SENHA_ADMIN=...` (vale ao reabrir o sistema). Troque sempre antes de compartilhar um link público.
 
 ## Demonstração rápida (lote fictício)

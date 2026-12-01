@@ -7,7 +7,7 @@ import json
 import re
 import threading
 
-from . import analise, db, fiscal, notificacoes, protecao_ia
+from . import analise, db, fiscal, notificacoes, originais, protecao_ia
 from .fiscal import TIPO_ADITIVO, TIPO_CONTRATO, TIPO_NOTA, brl, fmt_cnpj, fmt_data
 
 REGRAS = {
@@ -27,6 +27,7 @@ def fornecedor(ws: str, cnpj: str, nome: str | None = None) -> int | None:
     cnpj = fiscal.so_digitos(cnpj)
     if not cnpj:
         return None
+    nome = originais.mascarar_empresa(nome)
     f = db.q("SELECT * FROM fornecedores WHERE ws=? AND cnpj=?", (ws, cnpj), um=True)
     if f:
         if nome and not f["nome"]:
@@ -59,6 +60,7 @@ def salvar_nota(ws: str, n: dict, origem: str, envio_id: int | None, doc_id: int
               "nome_prestador": n.get("nome_prestador"), "cnpj_tomador": fiscal.so_digitos(n.get("cnpj_tomador")) or None,
               "descricao": n.get("descricao"), "codigo_servico": n.get("codigo_servico"), "valor": n.get("valor"),
               "valor_liquido": n.get("valor_liquido"), "contrato_ref": n.get("contrato_ref"), "formato": n.get("formato")}
+    campos = originais.campos_visiveis(campos)
     if atual:
         if atual["origem"] == "xml" and origem == "pdf":
             # O XML é a fonte oficial; o PDF só fica como evidência.
@@ -70,11 +72,14 @@ def salvar_nota(ws: str, n: dict, origem: str, envio_id: int | None, doc_id: int
         if doc_id:
             sets["doc_id"] = doc_id
         if xml:
-            sets["xml"] = xml
-        db.x(f"UPDATE notas SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), atual["id"]))
+            originais.atualizar("notas", atual["id"], {"xml": xml}, sets)
+        else:
+            db.x(f"UPDATE notas SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), atual["id"]))
         return atual["id"], False
-    campos.update({"ws": ws, "origem": origem, "envio_id": envio_id, "doc_id": doc_id, "xml": xml,
+    campos.update({"ws": ws, "origem": origem, "envio_id": envio_id, "doc_id": doc_id,
                    "status": "pendente", "criado_em": db.agora()})
+    if xml:
+        return originais.inserir("notas", campos, {"xml": xml}), True
     nid = db.x(f"INSERT INTO notas({', '.join(campos)}) VALUES({', '.join('?' * len(campos))})", tuple(campos.values()))
     return nid, True
 
@@ -94,6 +99,7 @@ def salvar_contrato(ws: str, c: dict, doc_id: int | None, envio_id: int | None) 
               "objeto": c.get("objeto"), "valor_mensal": c.get("valor_mensal"), "valor_total": c.get("valor_total"),
               "vigencia_inicio": c.get("vigencia_inicio"), "vigencia_fim": c.get("vigencia_fim"),
               "doc_id": doc_id, "envio_id": envio_id}
+    campos = originais.campos_visiveis(campos)
     if atual:
         sets = {k: v for k, v in campos.items() if v not in (None, "")}
         db.x(f"UPDATE contratos SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), atual["id"]))
@@ -125,14 +131,14 @@ def extrair_doc(did: int) -> str | None:
     d = db.q("SELECT * FROM docs WHERE id=?", (did,), um=True)
     if not d or d["status"] not in ("confirmado", "revisao") or d["tipo"] not in fiscal.TIPOS_FISCAIS:
         return None
-    pags = db.q("SELECT texto FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ? ORDER BY n",
-                (d["envio_id"], d["pag_ini"], d["pag_fim"]))
+    pags = originais.paginas(d["envio_id"], d["pag_ini"], d["pag_fim"])
     texto = "\n".join(p["texto"] or "" for p in pags)
     if d["status"] == "revisao":
         # Ainda em dúvida: lê os campos só para mostrar (ex.: "contrato aguardando confirmação"), sem usar na conferência.
         dados = fiscal.extrair_local(d["tipo"], texto)
         db.x("UPDATE docs SET dados=? WHERE id=?",
-             (json.dumps({"campos": dados, "motor": "local", "provisorio": True}, ensure_ascii=False), did))
+             (json.dumps({"campos": originais.campos_visiveis(dados), "motor": "local", "provisorio": True},
+                         ensure_ascii=False), did))
         return None
     usar = db.get_config(d["ws"]).get("usar_claude") == "1"
     aviso = None
@@ -147,7 +153,8 @@ def extrair_doc(did: int) -> str | None:
             db.x("UPDATE docs SET status='revisao', duvida='tipo', conf=?, motivo=?, sinais=?, dados=?, aviso=? WHERE id=?",
                  (min(d["conf"] or 0, analise.CONF_SEM_PROTECAO), "proteção de dados",
                   json.dumps([aviso], ensure_ascii=False),
-                  json.dumps({"campos": dados, "motor": motor, "provisorio": True}, ensure_ascii=False), aviso, did))
+                  json.dumps({"campos": originais.campos_visiveis(dados), "motor": motor, "provisorio": True},
+                             ensure_ascii=False), aviso, did))
             return aviso
         aviso += "; campos lidos pela leitura local."
     if d["tipo"] == TIPO_NOTA:
@@ -163,7 +170,7 @@ def extrair_doc(did: int) -> str | None:
         if not salvar_aditivo(d["ws"], dados, did, d["envio_id"]):
             aviso = "Aditivo sem número nem contrato de referência legíveis."
     db.x("UPDATE docs SET dados=?, aviso=? WHERE id=?",
-         (json.dumps({"campos": dados, "motor": motor}, ensure_ascii=False), aviso, did))
+         (json.dumps({"campos": originais.campos_visiveis(dados), "motor": motor}, ensure_ascii=False), aviso, did))
     return aviso
 
 
@@ -280,7 +287,7 @@ def _conciliar(ws: str) -> dict:
     # nesse caso a nota espera a confirmação em vez de acusar "sem contrato".
     texto_duvida = ""
     for d in db.q("SELECT envio_id, pag_ini, pag_fim FROM docs WHERE ws=? AND status='revisao'", (ws,)):
-        for p in db.q("SELECT texto FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ?", (d["envio_id"], d["pag_ini"], d["pag_fim"])):
+        for p in originais.paginas(d["envio_id"], d["pag_ini"], d["pag_fim"]):
             texto_duvida += " " + fiscal.so_digitos(p["texto"])
     abertas = 0
     novas = []  # divergências que apareceram agora: viram aviso fora do sistema (app/notificacoes.py)

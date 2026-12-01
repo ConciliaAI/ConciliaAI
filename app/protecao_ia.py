@@ -275,7 +275,7 @@ class Protetor:
         return {"tipo": ant.get("tipo"), "pessoa": self.codigo("PESSOA", ant.get("pessoa")),
                 "cpf": self.codigo("CPF", ant.get("cpf"))}
 
-    def imagem(self, png: str, linhas: list[dict] | None) -> str | None:
+    def imagem(self, png, linhas: list[dict] | None) -> str | None:
         """PNG (base64) só com as linhas lidas e liberadas. None = nenhuma linha liberada: o pedido vai sem imagem."""
         from PIL import Image, ImageDraw
 
@@ -328,14 +328,14 @@ class Protetor:
 
 def conhecidos_do_envio(envio_id) -> list[tuple[str, str]]:
     """Pessoas e CPFs já identificados nas páginas do envio (ficam só no nosso banco)."""
-    from . import db
+    from . import db, originais
     saida = []
-    for r in db.q("SELECT DISTINCT pessoa, cpf FROM paginas WHERE envio_id=?", (envio_id,)):
+    for r in originais.abrir("paginas", db.q("SELECT id, pessoa, cpf, privado FROM paginas WHERE envio_id=?", (envio_id,))):
         saida += [(cat, v) for cat, v in (("PESSOA", r["pessoa"]), ("CPF", r["cpf"])) if v]
-    return saida
+    return list(dict.fromkeys(saida))
 
 
-def proteger_pagina(png: str, texto: str, linhas, anterior: dict | None, escopo: str = "", conhecidos=()) -> dict:
+def proteger_pagina(png, texto: str, linhas, anterior: dict | None, escopo: str = "", conhecidos=()) -> dict:
     """Caminhos 1, 2 e 3. Devolve {"texto", "imagem", "anterior"} prontos para o pedido, ou levanta FalhaProtecao."""
     if sum(c.isalnum() for c in texto or "") < MIN_TEXTO:
         raise FalhaProtecao("a página não tem texto legível suficiente para ser conferida")

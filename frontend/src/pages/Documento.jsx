@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import Icone from '../components/Icone'
+import VerOriginal from '../components/VerOriginal'
 import { nomeDocumento, pasta } from '../documentos'
 
 // Layout do Figma "Documento - Nota com divergência": página à esquerda; divergência, confiança e campos à direita.
@@ -77,6 +78,7 @@ export default function Documento({ ws, id, perfil, aoMudar }) {
   const [doc, setDoc] = useState(null)
   const [nota, setNota] = useState(null)
   const [pagina, setPagina] = useState(0)
+  const [original, setOriginal] = useState(null) // some ao sair da tela ou ao esconder
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState(null)
   const [confirmarExcluir, setConfirmarExcluir] = useState(false)
@@ -179,12 +181,23 @@ export default function Documento({ ws, id, perfil, aoMudar }) {
         </p>
       )}
 
+      {podeDecidir && (
+        <div className="mt-4 grid gap-2">
+          {original ? (
+            <p className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-ambar-fundo px-4 py-3 text-sm text-ambar-texto" role="status">
+              Você está vendo o original. O acesso foi registrado.
+              <button type="button" onClick={() => setOriginal(null)} className="font-bold underline">Esconder de novo</button>
+            </p>
+          ) : <VerOriginal url={`/api/docs/${doc.id}/revelar`} aoAbrir={setOriginal} />}
+        </div>
+      )}
+
       {/* Figma: página 532 à esquerda, coluna 274 à direita (proporção ~ 1.9 : 1), espaço 12. */}
       <div className="mt-5 grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">
         <section className="grid gap-3 rounded-2xl bg-papel p-4 sm:p-6">
           <div className="grid min-h-[30rem] place-items-center">
             {atual
-              ? <img src={`/api/paginas/${atual.id}/imagem?largura=900`} alt={`Página ${pagina + 1} de ${pags.length}`} className="max-h-[48rem] w-full max-w-[38rem] rounded-md bg-white object-contain shadow-sm" />
+              ? <img src={`/api/paginas/${atual.id}/imagem?largura=900${original ? '&revelar=1' : ''}`} alt={`Página ${pagina + 1} de ${pags.length}`} className="max-h-[48rem] w-full max-w-[38rem] rounded-md bg-white object-contain shadow-sm" />
               : <p className="text-sm text-suave">Sem imagem da página.</p>}
           </div>
           <div className="flex items-center justify-center gap-3 text-[0.8125rem] text-apoio">
@@ -267,8 +280,8 @@ export default function Documento({ ws, id, perfil, aoMudar }) {
           </section>
 
           <details className="rounded-2xl border border-borda p-5">
-            <summary className="cursor-pointer text-[0.9375rem] font-bold">Texto reconhecido{doc.protegidos ? ` · ${doc.protegidos} dado(s) protegido(s)` : ''}</summary>
-            <p className="mt-3 max-h-80 overflow-auto text-[0.8125rem] leading-relaxed whitespace-pre-wrap text-apoio">{doc.texto || 'Sem texto.'}</p>
+            <summary className="cursor-pointer text-[0.9375rem] font-bold">Texto reconhecido{original ? ' · original' : doc.protegidos ? ` · ${doc.protegidos} dado(s) protegido(s)` : ''}</summary>
+            <p className="mt-3 max-h-80 overflow-auto text-[0.8125rem] leading-relaxed whitespace-pre-wrap text-apoio">{(original || doc).texto || 'Sem texto.'}</p>
           </details>
         </div>
       </div>

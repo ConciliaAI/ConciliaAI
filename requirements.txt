@@ -5,6 +5,7 @@ python-multipart
 lxml>=5,<7  # validacao opcional dos esquemas fiscais oficiais locais
 pymupdf
 pillow
+cryptography>=50.0.2,<51  # AES-256-GCM dos dados guardados (app/cofre.py)
 httpx  # chamadas ao Gemini e ao Storage do Supabase
 psycopg[binary]>=3.2  # Postgres (Supabase), usado quando DATABASE_URL está no .env
 rapidocr-onnxruntime

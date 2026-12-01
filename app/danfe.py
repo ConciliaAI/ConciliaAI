@@ -12,7 +12,7 @@ import json
 import re
 from statistics import median
 
-from . import db, fiscal
+from . import db, fiscal, originais
 from .analise import norm
 
 TIPO_NFE = "Nota fiscal de produto (NF-e)"
@@ -472,8 +472,7 @@ def registrar_doc(did: int) -> dict:
     d = db.q("SELECT * FROM docs WHERE id=?", (did,), um=True)
     if not d or d["tipo"] != TIPO_NFE or d["status"] != "confirmado":
         return {"notas": 0, "com_problema": 0}
-    pags = db.q("SELECT n, linhas FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ? ORDER BY n",
-                (d["envio_id"], d["pag_ini"], d["pag_fim"]))
+    pags = originais.paginas(d["envio_id"], d["pag_ini"], d["pag_fim"])
     notas = ler(pags)
     nome_arq = db.q("SELECT nome FROM envios WHERE id=?", (d["envio_id"],), um=True)
     com_problema = 0
@@ -492,22 +491,25 @@ def registrar_doc(did: int) -> dict:
         if any(p["regra"] != "LEITURA_INCOMPLETA" for p in problemas):
             com_problema += 1
         dados = _dados_publicos(n, problemas, did)
+        visivel = originais.fiscal_visivel(dados)
+        original = {"dados": json.dumps(dados, ensure_ascii=False)}
+        campos = {"numero": n.get("numero"), "chave": n.get("chave"), "emissao": n.get("emissao"),
+                  "emissor": originais.participante_visivel(visivel, "emitente", n.get("emitente")),
+                  "destinatario": originais.participante_visivel(visivel, "destinatario", n.get("destinatario"))}
+        protegido = {"dados": json.dumps(visivel, ensure_ascii=False)}
         sha = f"danfe:{d['envio_id']}:{n['paginas'][0]}:" + hashlib.sha256(json.dumps(n, sort_keys=True, default=str).encode()).hexdigest()[:16]
         prefixo = f"danfe:{d['envio_id']}:{n['paginas'][0]}:%"
         atual = db.q("SELECT id FROM documentos_fiscais WHERE ws=? AND sha256 LIKE ?", (d["ws"], prefixo), um=True)
-        args = (n.get("numero"), n.get("chave"), n.get("emissao"), n.get("emitente"), n.get("destinatario"),
-                json.dumps(dados, ensure_ascii=False))
         if atual:
-            db.x("UPDATE documentos_fiscais SET numero=?, chave=?, emissao=?, emissor=?, destinatario=?, dados=?, sha256=? WHERE id=?",
-                 (*args, sha, atual["id"]))
+            originais.atualizar("documentos_fiscais", atual["id"], original, {**campos, **protegido, "sha256": sha})
             ids.append(atual["id"])
         else:
             pagina = f"pág. {n['paginas'][0]}" + (f"–{n['paginas'][-1]}" if len(n["paginas"]) > 1 else "")
-            ids.append(db.x("""INSERT INTO documentos_fiscais(ws, envio_id, nome_arquivo, caminho_xml, sha256, modelo, tipo,
-                                versao, numero, chave, emissao, emissor, destinatario, dados, criado_em)
-                                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                            (d["ws"], d["envio_id"], f"{nome_arq['nome'] if nome_arq else 'DANFE'} ({pagina})", None, sha,
-                             "55", "nfe", "DANFE (PDF)", *args[:5], args[5], db.agora())))
+            ids.append(originais.inserir("documentos_fiscais", {
+                **campos, "ws": d["ws"], "envio_id": d["envio_id"],
+                "nome_arquivo": f"{nome_arq['nome'] if nome_arq else 'DANFE'} ({pagina})", "sha256": sha,
+                "modelo": "55", "tipo": "nfe", "versao": "DANFE (PDF)", "criado_em": db.agora(),
+            }, original, protegido))
     db.x("UPDATE docs SET dados=? WHERE id=?",
          (json.dumps({"danfe": ids, "motor": "local"}, ensure_ascii=False), did))
     return {"notas": len(notas), "com_problema": com_problema}

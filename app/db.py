@@ -133,6 +133,7 @@ def _conectar():
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA secure_delete=ON")  # o que é apagado ou trocado é zerado no arquivo
     return con
 
 
@@ -235,6 +236,8 @@ CREATE TABLE IF NOT EXISTS workspaces(
   id TEXT PRIMARY KEY, nome TEXT, setor TEXT, cor TEXT, sigla TEXT, ordem INT);
 CREATE TABLE IF NOT EXISTS tipos(
   id INTEGER PRIMARY KEY, ws TEXT, nome TEXT, titulos TEXT, palavras TEXT, exigido INT DEFAULT 0);
+-- Confere, ao abrir, se a chave de criptografia é a mesma usada neste banco (app/originais.py).
+CREATE TABLE IF NOT EXISTS cofre(id TEXT PRIMARY KEY, valor TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS config(ws TEXT, chave TEXT, valor TEXT, PRIMARY KEY(ws, chave));
 CREATE TABLE IF NOT EXISTS envios(
   id INTEGER PRIMARY KEY, ws TEXT, nome TEXT, origem TEXT, criado_em TEXT,
@@ -428,7 +431,12 @@ with _lock:
                            ("integracao_eventos", "ator_perfil TEXT"),
                            ("integracao_requisicoes", "tentativa_id TEXT"),
                            ("usuarios", "conta_id TEXT"), ("workspaces", "conta_id TEXT"),
-                           ("envios", "servidor TEXT")):
+                           ("envios", "servidor TEXT"),
+                           # Original criptografado; as colunas comuns ficam só com a cópia protegida.
+                           ("paginas", "privado TEXT"), ("docs", "privado TEXT"), ("notas", "privado TEXT"),
+                           ("documentos_fiscais", "privado TEXT"),
+                           # Quem viu o original (o login, porque nomes se repetem) e o que foi visto.
+                           ("acessos", "login TEXT"), ("acessos", "recurso TEXT")):
         if POSTGRES:
             _con.execute(f"ALTER TABLE {tabela} ADD COLUMN IF NOT EXISTS {_esquema_postgres(coluna)}")
             continue
@@ -449,10 +457,11 @@ def trilha(ws, usuario, texto):
 
 
 def get_config(ws):
-    padrao = {"cpf": "1", "banco": "1", "saude": "1", "endereco": "0", "contato": "1",
-              "limiar": "75", "usar_claude": "1", "tolerancia": "0"}
+    padrao = {"limiar": "75", "usar_claude": "1", "tolerancia": "0"}
     for r in q("SELECT chave, valor FROM config WHERE ws=?", (ws,)):
         padrao[r["chave"]] = r["valor"]
+    # A cópia protegida esconde tudo, sempre: um valor antigo no banco não desliga a proteção.
+    padrao.update({c: "1" for c in ("cpf", "banco", "saude", "endereco", "contato")})
     return padrao
 
 

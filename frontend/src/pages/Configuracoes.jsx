@@ -15,11 +15,13 @@ const ABAS = [
 ]
 const PERFIS = { admin: 'Administrador', revisor: 'Revisor', operador: 'Operador' }
 const PROTEGIDOS = [
-  ['cpf', 'CPF e RG', 'Números de documento pessoal'],
-  ['banco', 'Dados bancários', 'Agência e conta'],
-  ['saude', 'Informações de saúde', 'CID e diagnósticos'],
-  ['endereco', 'Endereço', 'Rua e número'],
+  ['cpf', 'CPF, RG e outros documentos', 'Números de documento pessoal'],
+  ['nome', 'Nomes de pessoas', 'Quando há uma pista, como rótulo ou CPF. Alguns nomes podem escapar'],
+  ['banco', 'Dados bancários', 'Agência, conta e Pix'],
+  ['saude', 'Informações de saúde', 'CID, diagnósticos e outros dados sensíveis'],
+  ['endereco', 'Endereço', 'Rua, número e CEP'],
   ['contato', 'Telefone e e-mail', 'Contato pessoal'],
+  ['nascimento', 'Data de nascimento', 'Quando há um rótulo, como “nascimento”'],
 ]
 const REGRAS = [
   ['Fornecedor sem contrato', 'crítica', 'Nenhum contrato para o CNPJ do prestador.'],
@@ -129,16 +131,18 @@ function Geral({ ws, cliente, dados, admin, salvar }) {
 }
 
 // ------------------------------------------------------------------ Dados protegidos
-function Protegidos({ dados, admin, salvar }) {
+function Protegidos({ dados }) {
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
-      <Cartao titulo="O que fica escondido" descricao="Escondidos na tela, na busca, nas imagens e nos PDFs deste cliente.">
-        <div>
+      <Cartao titulo="O que fica escondido" descricao="Os dados reconhecidos ficam sempre escondidos na tela, na busca, nas imagens e nos PDFs. O original fica criptografado.">
+        <ul className="grid gap-3">
           {PROTEGIDOS.map(([k, rotulo, detalhe]) => (
-            <Interruptor key={k} rotulo={rotulo} detalhe={detalhe} ligado={dados.config[k] === '1'} desabilitado={!admin}
-                         aoMudar={(v) => salvar({ [k]: v })} />
+            <li key={k} className="border-b border-borda pb-3 last:border-0 last:pb-0">
+              <p className="text-sm font-semibold">{rotulo}</p>
+              <p className="text-xs text-apoio">{detalhe}</p>
+            </li>
           ))}
-        </div>
+        </ul>
       </Cartao>
       <Cartao titulo="Ver o original" descricao="Só revisores e administradores veem um documento sem máscara, e precisam informar o motivo. Cada acesso fica registrado.">
         <p className="font-titulo text-[2.125rem] leading-none font-extrabold">{dados.acessos}</p>

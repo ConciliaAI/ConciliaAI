@@ -69,7 +69,7 @@ Todas as telas estão no front novo; a pasta `web/` guarda a versão anterior, u
 |---|---|
 | Multimodal | Com uma chave de IA no `.env`, a IA lê **imagem + texto** de cada página, já protegidos, e depois extrai os campos dos contratos só pelo texto protegido. Sem chave ou se falhar, usa a leitura local |
 | Retomada após falha | Cada página é salva ao terminar; queda, reinício ou fechamento continua da próxima página, sem refazer as anteriores |
-| Anonimização | Na tela: CPF/RG, conta, saúde, endereço e contato mascarados no texto, na busca, na imagem e no PDF; ver o original exige motivo, registrado. Antes da IA: os dados pessoais reconhecidos viram códigos no texto, e a imagem só leva as linhas liberadas. Os originais continuam guardados (é proteção, não anonimização definitiva) |
+| Anonimização | Na tela, na busca, na imagem e no PDF: os dados pessoais reconhecidos ficam sempre mascarados. O original fica criptografado (AES-256-GCM); para ver, é preciso ser revisor e informar um motivo, e o acesso é registrado. Antes da IA: os dados pessoais reconhecidos viram códigos no texto, e a imagem só leva as linhas liberadas. Isso é proteção, não anonimização definitiva |
 
 ## Conferência das notas (o diferencial da proposta)
 
@@ -160,7 +160,7 @@ flowchart LR
 | Arquivos | Disco local ou Supabase Storage | Imagens das páginas e originais |
 | Integração | API `/api/erp/v1` | Chaves de acesso revogáveis, idempotência e trilha de auditoria imutável |
 | Implantação | Docker (2 etapas), Docker Compose, Caddy | Imagem única; HTTPS automático na VPS |
-| Qualidade | pytest (198 testes), GitHub Actions | Testes e build do front em cada push e pull request |
+| Qualidade | pytest (230 testes), GitHub Actions | Testes e build do front em cada push e pull request |
 
 ### Escalabilidade e robustez
 
@@ -171,9 +171,10 @@ flowchart LR
 - **ERP sem duplicidade:** o mesmo pedido repetido com a mesma `Idempotency-Key` devolve o resultado original, mesmo com tentativas simultâneas.
 - **IA com plano B:** se a API do Gemini falhar ou não estiver configurada, a leitura local assume, e a página registra qual motor foi usado.
 - **Na dúvida, uma pessoa decide:** abaixo de 75% de confiança, ou com página repetida ou faltando, o documento vai para a revisão humana, com o motivo.
-- **Dados protegidos:** CPF, RG, conta, saúde, endereço e contato são mascarados no texto, na busca, na imagem e no PDF. Ver o original exige motivo, que fica registrado.
+- **Dados protegidos:** documentos pessoais, conta, saúde, endereço, contato, nascimento e nomes com pista são mascarados no texto, na busca, na imagem e no PDF. Essa proteção não pode ser desligada. Ver o original (ou baixar o XML da NFS-e) exige perfil de revisor e motivo, e o acesso é registrado.
+- **Criptografia dos dados guardados:** arquivos, imagens, textos lidos e XMLs originais usam AES-256-GCM, com a chave fora do banco e da pasta de dados. As colunas comuns guardam só a cópia protegida e os dados usados na conferência, como CNPJ, valores e datas. Veja como funciona, o que fica aberto e os limites em [docs/CRIPTOGRAFIA.md](docs/CRIPTOGRAFIA.md).
 - **Proteção antes da IA:** imagem, texto da página, informações da página anterior e texto dos campos passam por `app/protecao_ia.py`. Se a proteção falhar, nada é enviado, e o documento vai para a revisão humana (se uma pessoa já confirmou o documento, os campos são lidos só pela leitura local).
-- **Testado a cada mudança:** 198 testes cobrem leitura, proteção dos dados antes da IA, conciliação, contas, ERP (concorrência e idempotência), Storage e migração do banco, rodando no SQLite e no Postgres.
+- **Testado a cada mudança:** 230 testes cobrem leitura, proteção dos dados antes da IA, criptografia, acesso ao original, conciliação, contas, ERP (concorrência e idempotência), Storage e migração do banco. O CI roda no SQLite; no Postgres, os testes precisam ser rodados separadamente.
 
 ## Como rodar
 
@@ -198,13 +199,15 @@ app/fiscal.py       leitura do XML da NFS-e e dos campos de contratos, aditivos 
 app/pipeline.py     fila: recebe, renderiza, lê e agrupa as páginas; retoma após falha
 app/analise.py      tipo, início de documento e confiança (local ou Gemini)
 app/anonimizar.py   dados protegidos no texto e na imagem (na tela, na busca e no PDF)
+app/cofre.py        criptografia dos dados guardados (AES-256-GCM)
+app/originais.py    separa o original criptografado da cópia protegida
 app/protecao_ia.py  protege o texto e a imagem antes de qualquer pedido à IA
 app/parser_*.py     leitura do XML de NF-e, NFC-e e CT-e (roteador_fiscal.py escolhe o leitor)
 app/classificacao_subtipos.py  subtipo do documento (DANFE, DACTE, NFS-e…) pelos sinais do texto
 app/integrations/   API do ERP: chaves de acesso, envio, resultados e auditoria
 frontend/           telas novas (React + Tailwind)
 web/index.html      telas da versão anterior (Contratos, Configurações e Ajuda)
-tests/              198 testes automáticos
+tests/              230 testes automáticos
 Dockerfile          imagem única: monta o front e roda a API
 deploy/             docker-compose e roteiro da VPS
 ```
@@ -225,7 +228,7 @@ Como o time trabalha (branches, PRs e testes): **[CONTRIBUTING.md](CONTRIBUTING.
 ## Limites (o que este MVP ainda não é)
 
 - **Validado com dados fictícios.** Próximo passo: piloto com documentos reais de um cliente.
-- Login, banco SQLite e segurança são de demonstração, não de produção. Sem criptografia do banco nem política de retenção.
+- Login, banco SQLite e segurança são de demonstração, não de produção. Ainda faltam uma política de retenção, a troca de chaves e testar a criptografia no Postgres. Os dados de versões antigas só ficam criptografados depois da migração. **Se a chave for perdida, os documentos não podem ser recuperados.**
 - Com a IA ligada, os dados pessoais reconhecidos são escondidos antes do envio, mas **a proteção não pega tudo**. O principal limite são nomes sem pista, como rótulo, CPF ou qualificação: num teste com 40 páginas fictícias, eles apareceram em todas. CPF, telefone, e-mail, endereço e nomes com pista não apareceram nesse teste, que é pequeno e não garante o resultado com documentos reais. Nos planos gratuitos, os provedores podem usar o que recebem: só documentos fictícios. Antes de usar dados reais, faltam a proteção desses nomes, medição com documentos variados, provedores aprovados, contratos e avaliação da LGPD.
 - A imagem protegida não leva logotipos, carimbos e assinaturas, e conferi-la com o OCR levou cerca de 1,6 s a mais por página no notebook. O efeito no acerto da IA ainda precisa ser medido.
 - O XML de exemplo da NFS-e imita o leiaute nacional; falta validar com o XSD oficial e com notas reais. Para NF-e, NFC-e e CT-e a validação XSD existe, mas depende de instalar os esquemas oficiais, e o protocolo do XML não é uma consulta à SEFAZ.

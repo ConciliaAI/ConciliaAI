@@ -44,11 +44,11 @@ def test_imagem_sem_mascara_exige_revisor_e_motivo(cliente, envio):
     assert cliente.get(f"/api/paginas/{envio['pagina']['id']}/imagem").status_code == 200  # com máscara: livre
 
 
-def test_busca_mascara_cpf_mesmo_com_termo_no_meio(cliente, envio):
+def test_busca_nao_guarda_nem_encontra_pelo_cpf(cliente, envio):
     entrar(cliente, "operador")
-    r = cliente.get(f"/api/ws/{WS}/busca", params={"q": "654"}).json()
-    assert r, "a busca devia achar o contrato"
-    assert all("321.654.987-00" not in x["trecho"] and "654.987" not in x["trecho"] for x in r)
+    assert cliente.get(f"/api/ws/{WS}/busca", params={"q": "654"}).json() == []
+    assert cliente.get(f"/api/ws/{WS}/busca", params={"q": "conservacao"}).json(), "a busca devia achar o contrato"
+    assert not any("654.987" in r["texto"] for r in db.q("SELECT texto FROM busca WHERE ws=?", (WS,)))
 
 
 def test_destaque_da_busca():
