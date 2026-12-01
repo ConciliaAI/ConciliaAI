@@ -17,10 +17,12 @@ def criar_conta(corpo: dict) -> tuple[str, dict]:
     empresa = corpo.get("empresa")
     if not isinstance(empresa, str) or not 2 <= len(empresa.strip()) <= 120:
         raise DomainValidationError("Informe o nome da empresa.")
-    # Confere tudo antes de gravar: um cadastro recusado não deixa conta pela metade.
-    auth.validar_usuario(corpo.get("usuario"), corpo.get("nome"), corpo.get("senha"), "admin")
-    cid = seed.criar_conta(empresa.strip())
-    try:
+    empresa_limpa = empresa.strip()
+
+    def _criar(_conn):
+        # Confere tudo antes de gravar e executa atomicamente: nunca deixa conta pela metade.
+        auth.validar_usuario(corpo.get("usuario"), corpo.get("nome"), corpo.get("senha"), "admin")
+        cid = seed.criar_conta(empresa_limpa)
         publico = auth.criar_usuario(
             cid,
             corpo.get("usuario"),
@@ -28,11 +30,16 @@ def criar_conta(corpo: dict) -> tuple[str, dict]:
             corpo.get("senha"),
             "admin",
         )
-    except Exception:
-        db.x("DELETE FROM contas WHERE id=?", (cid,))  # ex.: mesmo usuário cadastrado ao mesmo tempo
+        return cid, publico
+
+    try:
+        cid, publico = db.transacao(_criar)
+    except Exception as erro:
+        if type(erro).__name__ in ("IntegrityError", "UniqueViolation"):
+            raise DomainValidationError("Esse usuário já existe. Escolha outro.") from None
         raise
     token = auth.sessao_para(publico)
-    return token, {**publico, "conta": {"id": cid, "nome": empresa.strip()}}
+    return token, {**publico, "conta": {"id": cid, "nome": empresa_limpa}}
 
 
 def listar_usuarios(conta_id: str) -> list[dict]:

@@ -65,19 +65,33 @@ def criar_cliente(nome: str, setor: str = "", cnpj: str | None = None, conta_id:
 
     base = unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode().lower()
     wid = re.sub(r"[^a-z0-9]+", "", base)[:20] or "cliente"
-    sufixo, final = 1, wid
-    while db.q("SELECT 1 FROM workspaces WHERE id=?", (final,)):
-        sufixo += 1
-        final = f"{wid}{sufixo}"
     palavras = [p for p in re.findall(r"[A-Za-zÀ-ü]+", nome) if len(p) > 2] or [nome]
     sigla = "".join(p[0] for p in palavras[:2]).upper() or "CL"
-    ordem = (db.q("SELECT COALESCE(MAX(ordem), 0) m FROM workspaces WHERE conta_id=?", (conta_id,), um=True)["m"] or 0) + 1
-    db.x("INSERT INTO workspaces(id, nome, setor, cor, sigla, ordem, cnpj, conta_id) VALUES(?,?,?,?,?,?,?,?)",
-         (final, nome, setor or "Cliente", CORES[ordem % len(CORES)], sigla, ordem, cnpj, conta_id))
-    for nome_t, (tit, pal) in TIPOS.items():
-        db.x("INSERT INTO tipos(ws, nome, titulos, palavras, exigido) VALUES(?,?,?,?,?)",
-             (final, nome_t, json.dumps(tit), json.dumps(pal), 0))
-    return final
+
+    def _inserir(_conn):
+        sufixo, final = 1, wid
+        while db.q("SELECT 1 FROM workspaces WHERE id=?", (final,)):
+            sufixo += 1
+            final = f"{wid}{sufixo}"
+        ordem = (db.q("SELECT COALESCE(MAX(ordem), 0) m FROM workspaces WHERE conta_id=?", (conta_id,), um=True)["m"] or 0) + 1
+        db.x(
+            "INSERT INTO workspaces(id, nome, setor, cor, sigla, ordem, cnpj, conta_id) VALUES(?,?,?,?,?,?,?,?)",
+            (final, nome, setor or "Cliente", CORES[ordem % len(CORES)], sigla, ordem, cnpj, conta_id),
+        )
+        for nome_t, (tit, pal) in TIPOS.items():
+            db.x(
+                "INSERT INTO tipos(ws, nome, titulos, palavras, exigido) VALUES(?,?,?,?,?)",
+                (final, nome_t, json.dumps(tit), json.dumps(pal), 0),
+            )
+        return final
+
+    for tentativa in range(5):
+        try:
+            return db.transacao(_inserir)
+        except Exception as erro:
+            if tentativa == 4 or type(erro).__name__ not in ("IntegrityError", "UniqueViolation"):
+                raise
+    raise RuntimeError("Não foi possível gerar identificador único para o workspace.")
 
 
 def semear():

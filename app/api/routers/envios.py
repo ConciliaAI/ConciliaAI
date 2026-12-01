@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from ... import config
 from ...core.errors import PayloadTooLargeError
@@ -28,7 +29,7 @@ async def enviar(
                 f"“{a.filename}” passa de {max_mb} MB. Divida o arquivo e envie de novo."
             )
         dados.append((a.filename or "arquivo", conteudo))
-    return ingestao_service.criar_envio_web(ws, u, dados, origem)
+    return await run_in_threadpool(ingestao_service.criar_envio_web, ws, u, dados, origem)
 
 
 @router.get("/api/ws/{ws}/envios")

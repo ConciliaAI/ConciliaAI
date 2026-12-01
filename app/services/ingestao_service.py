@@ -78,16 +78,23 @@ def retomar_envio(eid: int, nome_usuario: str) -> dict:
 
 
 def cancelar_envio(eid: int, nome_usuario: str) -> dict:
-    e = db.q("SELECT * FROM envios WHERE id=?", (eid,), um=True)
-    if not e:
-        raise ResourceNotFoundError("Envio não encontrado")
-    if e["status"] not in ("fila", "processando", "pausado", "falhou"):
-        raise DomainValidationError("Este envio já terminou e não pode ser cancelado.")
-    db.x("UPDATE envios SET status='cancelado', terminado_em=? WHERE id=?", (db.agora(), eid))
-    # O envio cancelado não vira documentos: libera os arquivos para poderem ser reenviados.
-    db.x("DELETE FROM arquivos WHERE envio_id=?", (eid,))
-    db.evento(eid, f"Cancelado por {nome_usuario} na página {e['feitas'] + 1}.")
-    return {"ok": True}
+    def _cancelar(_conn):
+        e = db.q("SELECT * FROM envios WHERE id=?", (eid,), um=True)
+        if not e:
+            raise ResourceNotFoundError("Envio não encontrado")
+        if e["status"] not in ("fila", "processando", "pausado", "falhou"):
+            raise DomainValidationError("Este envio já terminou e não pode ser cancelado.")
+        if db.alterar(
+            "UPDATE envios SET status='cancelado', terminado_em=? WHERE id=? AND status IN ('fila','processando','pausado','falhou')",
+            (db.agora(), eid),
+        ) != 1:
+            raise DomainValidationError("Este envio já terminou e não pode ser cancelado.")
+        # O envio cancelado não vira documentos: libera os arquivos para poderem ser reenviados.
+        db.x("DELETE FROM arquivos WHERE envio_id=?", (eid,))
+        db.evento(eid, f"Cancelado por {nome_usuario} na página {e['feitas'] + 1}.")
+        return {"ok": True}
+
+    return db.transacao(_cancelar)
 
 
 def simular_falha(eid: int) -> dict:

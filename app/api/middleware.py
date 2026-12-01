@@ -5,6 +5,7 @@ import re
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from .. import auth, db
 from ..core.errors import ErrorCode
@@ -43,6 +44,21 @@ def workspace_do_caminho(caminho: str) -> str | None:
     return r["ws"] if r else None
 
 
+def _resolver_acesso(request: Request, caminho: str) -> tuple[int, str, ErrorCode] | None:
+    u = auth.usuario_da_requisicao(request)
+    conta = auth.conta_do_usuario(u["usuario"]) if u else None
+    if not u or not conta:
+        return 401, "Entre na sua conta para continuar.", ErrorCode.AUTH_REQUIRED
+    u = {**u, "conta_id": conta}
+    request.state.usuario = u
+    # Recurso de outra empresa responde igual a um que não existe.
+    if caminho not in SEM_RECURSO:
+        ws = workspace_do_caminho(caminho)
+        if not ws or not workspace_da_conta(ws, conta):
+            return 404, "Não encontrado.", ErrorCode.NOT_FOUND
+    return None
+
+
 def registrar_middleware_isolamento(app: FastAPI) -> None:
     @app.middleware("http")
     async def exigir_login(request: Request, chamar):
@@ -53,25 +69,14 @@ def registrar_middleware_isolamento(app: FastAPI) -> None:
             and caminho not in PUBLICAS
             and not caminho.startswith("/api/erp/v1/")
         ):
-            u = auth.usuario_da_requisicao(request)
-            conta = auth.conta_do_usuario(u["usuario"]) if u else None
-            if not u or not conta:
+            negado = await run_in_threadpool(_resolver_acesso, request, caminho)
+            if negado:
+                status_code, detalhe, codigo = negado
                 return JSONResponse(
-                    error_payload("Entre na sua conta para continuar.", ErrorCode.AUTH_REQUIRED),
-                    status_code=401,
+                    error_payload(detalhe, codigo),
+                    status_code=status_code,
                     headers={"X-Request-Id": rid},
                 )
-            u = {**u, "conta_id": conta}
-            request.state.usuario = u
-            # Recurso de outra empresa responde igual a um que não existe.
-            if caminho not in SEM_RECURSO:
-                ws = workspace_do_caminho(caminho)
-                if not ws or not workspace_da_conta(ws, conta):
-                    return JSONResponse(
-                        error_payload("Não encontrado.", ErrorCode.NOT_FOUND),
-                        status_code=404,
-                        headers={"X-Request-Id": rid},
-                    )
         resp = await chamar(request)
         resp.headers.setdefault("X-Request-Id", rid)
         return resp

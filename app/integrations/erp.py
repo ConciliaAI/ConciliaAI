@@ -10,8 +10,9 @@ from uuid import uuid4
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
-from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+import anyio
 
 from .. import config, db, pipeline
 from ..core.errors import ErrorCode
@@ -108,7 +109,7 @@ async def receber_documentos(
     if not arquivos or len(arquivos) > MAX_ARQUIVOS:
         raise HTTPException(400, f"Envie de 1 a {MAX_ARQUIVOS} arquivos por requisição.")
     # Limite de documentos da conta dona do workspace (o mesmo das telas).
-    verificar_limite_documentos(integracao["ws"])
+    await run_in_threadpool(verificar_limite_documentos, integracao["ws"])
 
     max_bytes = config.MAX_MB * 1024 * 1024
     total_bytes = 0
@@ -165,7 +166,7 @@ async def receber_documentos(
         )
         return None, True
 
-    existente, nova = db.transacao(reservar)
+    existente, nova = await run_in_threadpool(db.transacao, reservar)
     if not nova:
         if existente["fingerprint"] != fingerprint:
             raise HTTPException(409, "Idempotency-Key já utilizada com conteúdo diferente.")
@@ -208,7 +209,7 @@ async def receber_documentos(
         if resultado.get("paginas_enfileiradas"):
             from ..services.runtime import acordar_trabalhador
             acordar_trabalhador()
-        envio = _envio_do_workspace(envio_id, integracao["ws"])
+        envio = await run_in_threadpool(_envio_do_workspace, envio_id, integracao["ws"])
 
         if resultado["documentos_aceitos"] > 0:
             codigo_http = 200 if resultado["status"] == "concluido" else 202
@@ -260,7 +261,7 @@ async def receber_documentos(
                  request.url.path, codigo_http, finalizado),
             )
 
-        db.transacao(concluir)
+        await run_in_threadpool(db.transacao, concluir)
         return JSONResponse(status_code=codigo_http, content=payload)
     except BaseException:
         # Inclui cancelamento da tarefa: a chave continua bloqueada e rastreável.
@@ -280,7 +281,8 @@ async def receber_documentos(
                         (integracao["id"], integracao["ws"], "recebimento_indeterminado",
                          request.url.path, 500, db.agora()),
                     )
-            db.transacao(registrar_falha)
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(db.transacao, registrar_falha)
         except Exception:
             pass
         raise

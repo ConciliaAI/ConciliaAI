@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import secrets
+import threading
 import time
 
 from fastapi import Request
@@ -98,10 +99,20 @@ def validar_usuario(usuario, nome, senha, perfil="operador") -> tuple[str, str]:
 
 def criar_usuario(conta_id: str, usuario, nome, senha, perfil="operador") -> dict:
     """Cadastra um usuário numa conta. O login é único no sistema inteiro."""
-    usuario, nome = validar_usuario(usuario, nome, senha, perfil)
-    db.x("INSERT INTO usuarios(usuario, nome, perfil, senha_hash, conta_id) VALUES(?,?,?,?,?)",
-         (usuario, nome, perfil, hash_senha(senha), conta_id))
-    return {"usuario": usuario, "nome": nome, "perfil": perfil}
+    def _inserir(_conn):
+        u_norm, n_norm = validar_usuario(usuario, nome, senha, perfil)
+        db.x(
+            "INSERT INTO usuarios(usuario, nome, perfil, senha_hash, conta_id) VALUES(?,?,?,?,?)",
+            (u_norm, n_norm, perfil, hash_senha(senha), conta_id),
+        )
+        return {"usuario": u_norm, "nome": n_norm, "perfil": perfil}
+
+    try:
+        return db.transacao(_inserir)
+    except Exception as erro:
+        if type(erro).__name__ in ("IntegrityError", "UniqueViolation"):
+            raise DomainValidationError("Esse usuário já existe. Escolha outro.") from None
+        raise
 
 
 def conta_do_usuario(usuario: str) -> str | None:
@@ -140,6 +151,15 @@ def _ler(token: str) -> dict | None:
 LIMITE_TENTATIVAS = 5
 BLOQUEIO_SEGUNDOS = 5 * 60
 _erros_login: dict[str, list[float]] = {}
+_trava_login = threading.Lock()
+
+
+def _limpar_erros_expirados(agora: float) -> None:
+    if len(_erros_login) <= 256:
+        return
+    expirados = [k for k, ts in _erros_login.items() if not any(agora - t < BLOQUEIO_SEGUNDOS for t in ts)]
+    for k in expirados:
+        _erros_login.pop(k, None)
 
 
 def entrar(usuario, senha) -> tuple[str, dict]:
@@ -147,15 +167,24 @@ def entrar(usuario, senha) -> tuple[str, dict]:
         raise DomainValidationError("Informe usuário e senha.")
     usuario = usuario.strip().lower()
     agora = time.time()
-    recentes = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
-    if len(recentes) >= LIMITE_TENTATIVAS:
-        espera = int(BLOQUEIO_SEGUNDOS - (agora - recentes[0])) // 60 + 1
-        raise RateLimitError(f"Muitas tentativas erradas. Tente de novo em {espera} min.")
+    with _trava_login:
+        _limpar_erros_expirados(agora)
+        recentes = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
+        if recentes:
+            _erros_login[usuario] = recentes
+        else:
+            _erros_login.pop(usuario, None)
+        if len(recentes) >= LIMITE_TENTATIVAS:
+            espera = int(BLOQUEIO_SEGUNDOS - (agora - recentes[0])) // 60 + 1
+            raise RateLimitError(f"Muitas tentativas erradas. Tente de novo em {espera} min.")
     u = db.q("SELECT * FROM usuarios WHERE usuario=?", (usuario,), um=True)
     if not u or not confere_senha(senha, u["senha_hash"]):
-        _erros_login[usuario] = [*recentes, agora]
+        with _trava_login:
+            atual = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
+            _erros_login[usuario] = [*atual, agora]
         raise AuthenticationError("Usuário ou senha incorretos.", code=ErrorCode.AUTH_INVALID_CREDENTIALS)
-    _erros_login.pop(usuario, None)
+    with _trava_login:
+        _erros_login.pop(usuario, None)
     publico = {"usuario": u["usuario"], "nome": u["nome"], "perfil": u["perfil"]}
     return sessao_para(publico), publico
 

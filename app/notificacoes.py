@@ -12,6 +12,7 @@ import threading
 from . import db
 
 SEVERIDADE = {"critica": 0, "alta": 1, "media": 2, "baixa": 3, "info": 4}
+_semaforo_envio = threading.BoundedSemaphore(4)
 
 
 def listar(ws: str, limite: int = 30) -> dict:
@@ -78,7 +79,12 @@ def nota_com_problema(ws: str, achados: list[dict]) -> None:
     if len(achados) > 10:
         linhas.append(f"… e mais {len(achados) - 10}. Veja na Revisão humana.")
     texto = "\n".join(linhas)
-    threading.Thread(target=_enviar, args=(texto,), daemon=True).start()
+    threading.Thread(target=_disparar, args=(texto,), daemon=True).start()
+
+
+def _disparar(texto: str) -> None:
+    with _semaforo_envio:
+        _enviar(texto)
 
 
 def _enviar(texto: str) -> None:

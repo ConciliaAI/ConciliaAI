@@ -29,12 +29,18 @@ def fornecedor(ws: str, cnpj: str, nome: str | None = None) -> int | None:
     if not cnpj:
         return None
     nome = originais.mascarar_empresa(nome)
-    f = db.q("SELECT * FROM fornecedores WHERE ws=? AND cnpj=?", (ws, cnpj), um=True)
-    if f:
-        if nome and not f["nome"]:
-            db.x("UPDATE fornecedores SET nome=? WHERE id=?", (nome, f["id"]))
-        return f["id"]
-    return db.x("INSERT INTO fornecedores(ws, cnpj, nome, criado_em) VALUES(?,?,?,?)", (ws, cnpj, nome, db.agora()))
+
+    def _upsert(_conn):
+        db.x(
+            """INSERT INTO fornecedores(ws, cnpj, nome, criado_em)
+               VALUES(?,?,?,?)
+               ON CONFLICT(ws, cnpj) DO UPDATE SET
+                 nome = COALESCE(NULLIF(fornecedores.nome, ''), excluded.nome)""",
+            (ws, cnpj, nome, db.agora()),
+        )
+        return db.q("SELECT id FROM fornecedores WHERE ws=? AND cnpj=?", (ws, cnpj), um=True)["id"]
+
+    return db.transacao(_upsert)
 
 
 def salvar_nota(ws: str, n: dict, origem: str, envio_id: int | None, doc_id: int | None = None,
@@ -269,17 +275,37 @@ def avaliar_nota(nota: dict, contratos: list, aditivos: list, notas: list, toler
 
 
 _conciliando = threading.Lock()
+_locks_ws: dict[str, threading.Lock] = {}
+_trava_locks = threading.Lock()
+
+
+def _lock_ws(ws: str) -> threading.Lock:
+    with _trava_locks:
+        lock = _locks_ws.get(ws)
+        if lock is None:
+            lock = threading.Lock()
+            _locks_ws[ws] = lock
+        return lock
 
 
 def conciliar(ws: str) -> dict:
     """Refaz o cruzamento de todas as notas do cliente. Decisões humanas já tomadas são mantidas.
-    Uma conferência por vez: duas ao mesmo tempo (o trabalhador terminando um envio enquanto um revisor
-    decide) liam as mesmas divergências e gravavam a mesma regra duas vezes."""
-    with _conciliando:
-        return _conciliar(ws)
+    Uma conferência por vez por workspace: evita corrida entre o trabalhador e o revisor."""
+    with _lock_ws(ws):
+        resultado, novas = db.transacao(lambda _conn: _conciliar_tx(ws))
+    notificacoes.nota_com_problema(ws, novas)
+    return resultado
 
 
 def _conciliar(ws: str) -> dict:
+    resultado, novas = db.transacao(lambda _conn: _conciliar_tx(ws))
+    notificacoes.nota_com_problema(ws, novas)
+    return resultado
+
+
+def _conciliar_tx(ws: str) -> tuple[dict, list[dict]]:
+    if db.POSTGRES:
+        db.q("SELECT pg_advisory_xact_lock(hashtext(?))", (f"conciliar:{ws}",))
     contratos = db.q("SELECT * FROM contratos WHERE ws=?", (ws,))
     aditivos = db.q("SELECT * FROM aditivos WHERE ws=?", (ws,))
     notas = db.q("SELECT * FROM notas WHERE ws=? ORDER BY id", (ws,))
@@ -339,8 +365,7 @@ def _conciliar(ws: str) -> dict:
             status = "conciliada"
         db.x("UPDATE notas SET contrato_id=?, status=?, observacao=? WHERE id=?",
              (c["id"] if c else None, status, obs, nota["id"]))
-    notificacoes.nota_com_problema(ws, novas)
-    return {"notas": len(notas), "com_divergencia": abertas}
+    return {"notas": len(notas), "com_divergencia": abertas}, novas
 
 
 # ------------------------------------------------------------------ decisão humana

@@ -5,6 +5,7 @@ import hmac
 import io
 import json
 import re
+import tempfile
 import zipfile
 from datetime import datetime, timedelta
 
@@ -29,6 +30,7 @@ from .common import (
     registrar_acesso_original,
 )
 from .revisao_service import limpar_extraidos
+from .runtime import SEMAFORO_PESADO
 
 
 def _jpeg(im, largura: int) -> bytes:
@@ -127,32 +129,40 @@ def detalhar_documento(did: int) -> dict:
 
 def excluir_documento(usuario: dict, did: int) -> dict:
     u = exigir_perfil_usuario(usuario, "revisor")
-    d = obter_doc(did)
-    pags = db.q(
-        "SELECT id, img FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ?",
-        (d["envio_id"], d["pag_ini"], d["pag_fim"]),
-    )
-    for p in pags:
-        caminhos = [p["img"]] if p["img"] else []
-        caminhos += list((config.DADOS / "miniaturas").glob(f"{p['id']}_*.jpg"))
+
+    def _excluir(_conn):
+        d = obter_doc(did)
+        pags = db.q(
+            "SELECT id, img FROM paginas WHERE envio_id=? AND n BETWEEN ? AND ?",
+            (d["envio_id"], d["pag_ini"], d["pag_fim"]),
+        )
+        caminhos = []
+        for p in pags:
+            if p["img"]:
+                caminhos.append(p["img"])
+            caminhos += list((config.DADOS / "miniaturas").glob(f"{p['id']}_*.jpg"))
+        db.x(
+            """UPDATE paginas SET status='excluida', img=NULL, texto=NULL, linhas=NULL, sensiveis=NULL, pessoa=NULL,
+               cpf=NULL, sinais=NULL, privado=NULL, doc_id=NULL WHERE envio_id=? AND n BETWEEN ? AND ?""",
+            (d["envio_id"], d["pag_ini"], d["pag_fim"]),
+        )
+        limpar_extraidos(did)
+        db.x("DELETE FROM busca WHERE doc_id=?", (did,))
+        db.x("DELETE FROM docs WHERE id=?", (did,))
+        db.trilha(
+            d["ws"],
+            u["nome"],
+            f"excluiu o documento #{did} ({d['tipo']}, envio #{d['envio_id']}, páginas {d['pag_ini']}–{d['pag_fim']})",
+        )
+        db.evento(
+            d["envio_id"],
+            f"{u['nome']} excluiu o documento {d['tipo']} (páginas {d['pag_ini']}–{d['pag_fim']}).",
+        )
+        return d, caminhos
+
+    d, caminhos = db.transacao(_excluir)
+    if caminhos:
         armazenamento.apagar(caminhos)
-    db.x(
-        """UPDATE paginas SET status='excluida', img=NULL, texto=NULL, linhas=NULL, sensiveis=NULL, pessoa=NULL,
-           cpf=NULL, sinais=NULL, privado=NULL, doc_id=NULL WHERE envio_id=? AND n BETWEEN ? AND ?""",
-        (d["envio_id"], d["pag_ini"], d["pag_fim"]),
-    )
-    limpar_extraidos(did)
-    db.x("DELETE FROM busca WHERE doc_id=?", (did,))
-    db.x("DELETE FROM docs WHERE id=?", (did,))
-    db.trilha(
-        d["ws"],
-        u["nome"],
-        f"excluiu o documento #{did} ({d['tipo']}, envio #{d['envio_id']}, páginas {d['pag_ini']}–{d['pag_fim']})",
-    )
-    db.evento(
-        d["envio_id"],
-        f"{u['nome']} excluiu o documento {d['tipo']} (páginas {d['pag_ini']}–{d['pag_fim']}).",
-    )
     conciliacao.conciliar(d["ws"])
     return {
         "ok": True,
@@ -210,14 +220,28 @@ def gerar_pdf_documento(did: int) -> tuple[bytes, str]:
     return _pdf_doc(d), formatar_anexo(f"{nome_arquivo_doc(d)}.pdf")
 
 
-def gerar_zip_documentos(ws: str) -> tuple[bytes, str]:
+def abrir_zip_documentos(ws: str) -> tuple[tempfile.SpooledTemporaryFile, str]:
     w = obter_workspace(ws)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for d in db.q("SELECT * FROM docs WHERE ws=? AND status='confirmado' ORDER BY tipo, id", (ws,)):
-            pasta = re.sub(r"[^\w ()-]+", "", d["tipo"]).strip() or "Outros"
-            z.writestr(f"{pasta}/{nome_arquivo_doc(d)}.pdf", _pdf_doc(d))
-    return buf.getvalue(), f"concilia-{w['id']}-documentos.zip"
+    spooled = tempfile.SpooledTemporaryFile(max_size=16 * 1024 * 1024)
+    try:
+        with SEMAFORO_PESADO:
+            with zipfile.ZipFile(spooled, "w", zipfile.ZIP_DEFLATED) as z:
+                for d in db.q("SELECT * FROM docs WHERE ws=? AND status='confirmado' ORDER BY tipo, id", (ws,)):
+                    pasta = re.sub(r"[^\w ()-]+", "", d["tipo"]).strip() or "Outros"
+                    z.writestr(f"{pasta}/{nome_arquivo_doc(d)}.pdf", _pdf_doc(d))
+        spooled.seek(0)
+        return spooled, f"concilia-{w['id']}-documentos.zip"
+    except Exception:
+        spooled.close()
+        raise
+
+
+def gerar_zip_documentos(ws: str) -> tuple[bytes, str]:
+    arquivo, nome = abrir_zip_documentos(ws)
+    try:
+        return arquivo.read(), nome
+    finally:
+        arquivo.close()
 
 
 def destacar_trecho(texto: str, termos: list[str]) -> str:

@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 
+from . import arquivos as armazenamento
 from . import auth, config, originais, seed
 from .api.error_handlers import register_error_handlers
 from .api.middleware import PUBLICAS, SEM_RECURSO, _DONO, registrar_middleware_isolamento
@@ -22,7 +23,7 @@ from .integrations.admin import router as integracoes_router
 from .integrations.erp import router as erp_router
 from .services import documento_service, relatorio_service, revisao_service
 from .services.common import workspace_da_conta
-from .services.runtime import iniciar_trabalhador, trabalhador
+from .services.runtime import encerrar_trabalhador, iniciar_trabalhador, trabalhador
 
 MAX_MB = config.MAX_MB
 MAX_BYTES = MAX_MB * 1024 * 1024
@@ -40,7 +41,11 @@ async def vida(application: FastAPI):
     seed.semear()
     auth.criar_usuarios_padrao()
     iniciar_trabalhador()
-    yield
+    try:
+        yield
+    finally:
+        encerrar_trabalhador()
+        armazenamento.aguardar()
 
 
 def create_app() -> FastAPI:

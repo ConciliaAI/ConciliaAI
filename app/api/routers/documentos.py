@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from ...services import documento_service
 from ...services.common import SEM_CACHE
@@ -48,9 +48,17 @@ def revelar(did: int, corpo: dict, u: dict = Depends(usuario_autenticado)):
 @router.get("/api/ws/{ws}/documentos.zip")
 def baixar_tudo(ws: str):
     """Todos os documentos prontos, em PDF pesquisável, numa pasta por tipo."""
-    conteudo_zip, nome = documento_service.gerar_zip_documentos(ws)
-    return Response(
-        conteudo_zip,
+    arquivo_zip, nome = documento_service.abrir_zip_documentos(ws)
+
+    def _iterar():
+        try:
+            while bloco := arquivo_zip.read(65536):
+                yield bloco
+        finally:
+            arquivo_zip.close()
+
+    return StreamingResponse(
+        _iterar(),
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{nome}"'},
     )

@@ -209,19 +209,26 @@ def cadastrar_fornecedor(ws: str, corpo: dict) -> dict:
     if len(nome) < 2:
         raise DomainValidationError("Informe a razão social do fornecedor.")
     campos = {k: (corpo.get(k) or "").strip() or None for k in ("email", "telefone", "responsavel")}
-    atual = db.q("SELECT id FROM fornecedores WHERE ws=? AND cnpj=?", (ws, cnpj), um=True)
-    if atual:
+
+    def _gravar(_conn):
+        atual = db.q("SELECT id FROM fornecedores WHERE ws=? AND cnpj=?", (ws, cnpj), um=True)
+        if atual:
+            db.x(
+                "UPDATE fornecedores SET nome=?, email=?, telefone=?, responsavel=? WHERE id=?",
+                (nome, campos["email"], campos["telefone"], campos["responsavel"], atual["id"]),
+            )
+            return {"ok": True, "msg": f"{nome} atualizado."}
         db.x(
-            "UPDATE fornecedores SET nome=?, email=?, telefone=?, responsavel=? WHERE id=?",
-            (nome, campos["email"], campos["telefone"], campos["responsavel"], atual["id"]),
+            """INSERT INTO fornecedores(ws, cnpj, nome, email, telefone, responsavel, cadastro, criado_em)
+               VALUES(?,?,?,?,?,?, 'manual', ?)
+               ON CONFLICT(ws, cnpj) DO UPDATE SET
+                 nome=excluded.nome, email=excluded.email,
+                 telefone=excluded.telefone, responsavel=excluded.responsavel""",
+            (ws, cnpj, nome, campos["email"], campos["telefone"], campos["responsavel"], db.agora()),
         )
-        return {"ok": True, "msg": f"{nome} atualizado."}
-    db.x(
-        """INSERT INTO fornecedores(ws, cnpj, nome, email, telefone, responsavel, cadastro, criado_em)
-           VALUES(?,?,?,?,?,?, 'manual', ?)""",
-        (ws, cnpj, nome, campos["email"], campos["telefone"], campos["responsavel"], db.agora()),
-    )
-    return {"ok": True, "msg": f"{nome} cadastrado. As notas e contratos com este CNPJ entram aqui."}
+        return {"ok": True, "msg": f"{nome} cadastrado. As notas e contratos com este CNPJ entram aqui."}
+
+    return db.transacao(_gravar)
 
 
 def reconciliar_workspace(ws: str) -> dict:
