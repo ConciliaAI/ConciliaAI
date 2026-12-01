@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from .. import config, db, pipeline
 from ..core.errors import ErrorCode
+from ..services.common import verificar_limite_documentos
 from .auth import autorizar_integracao
 
 
@@ -107,10 +108,7 @@ async def receber_documentos(
     if not arquivos or len(arquivos) > MAX_ARQUIVOS:
         raise HTTPException(400, f"Envie de 1 a {MAX_ARQUIVOS} arquivos por requisição.")
     # Limite de documentos da conta dona do workspace (o mesmo das telas).
-    usados = db.q("""SELECT COUNT(*) c FROM docs WHERE ws IN (SELECT id FROM workspaces WHERE conta_id=
-                     (SELECT conta_id FROM workspaces WHERE id=?))""", (integracao["ws"],), um=True)["c"]
-    if usados >= config.LIMITE_DOCUMENTOS:
-        raise HTTPException(403, "A conta chegou ao limite de documentos.")
+    verificar_limite_documentos(integracao["ws"])
 
     max_bytes = config.MAX_MB * 1024 * 1024
     total_bytes = 0
@@ -207,6 +205,9 @@ async def receber_documentos(
             ao_criar_envio=vincular_envio,
         )
         envio_id = resultado["envio_id"]
+        if resultado.get("paginas_enfileiradas"):
+            from ..services.runtime import acordar_trabalhador
+            acordar_trabalhador()
         envio = _envio_do_workspace(envio_id, integracao["ws"])
 
         if resultado["documentos_aceitos"] > 0:
