@@ -8,6 +8,7 @@ import re
 import threading
 
 from . import analise, db, fiscal, notificacoes, originais, protecao_ia
+from .core.errors import DomainValidationError, ResourceNotFoundError
 from .fiscal import TIPO_ADITIVO, TIPO_CONTRATO, TIPO_NOTA, brl, fmt_cnpj, fmt_data
 
 REGRAS = {
@@ -346,10 +347,10 @@ def _conciliar(ws: str) -> dict:
 def decidir(div_id: int, acao: str, comentario: str, usuario: str) -> dict:
     d = db.q("SELECT * FROM divergencias WHERE id=?", (div_id,), um=True)
     if not d:
-        raise LookupError("Divergência não encontrada")
+        raise ResourceNotFoundError("Divergência não encontrada")
     status = {"aprovar": "aprovada", "rejeitar": "rejeitada", "reabrir": "aberta"}.get(acao)
     if not status:
-        raise ValueError("Ação desconhecida")
+        raise DomainValidationError("Ação desconhecida")
     if status == "aberta":
         db.x("UPDATE divergencias SET status='aberta', decidido_por=NULL, decidido_em=NULL, comentario=NULL WHERE id=?", (div_id,))
     else:

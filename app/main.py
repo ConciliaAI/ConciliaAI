@@ -33,6 +33,8 @@ from . import (
 )
 from . import arquivos as armazenamento
 from . import cofre, originais
+from .api.error_handlers import error_payload, obter_ou_gerar_request_id, register_error_handlers
+from .core.errors import DomainValidationError, ErrorCode
 from .fiscal import brl, fmt_cnpj, fmt_data
 from .integrations.admin import router as integracoes_router
 from .integrations.erp import router as erp_router
@@ -87,12 +89,14 @@ async def vida(app):
 
 
 app = FastAPI(title="Concilia AI", lifespan=vida)
+register_error_handlers(app)
 app.include_router(integracoes_router)
 app.include_router(erp_router)
 
 
 @app.middleware("http")
 async def exigir_login(request: Request, chamar):
+    rid = obter_ou_gerar_request_id(request)
     caminho = request.scope["path"]  # o mesmo texto, já decodificado, que escolhe a rota
     if (caminho.startswith("/api/")
             and caminho not in PUBLICAS
@@ -100,15 +104,25 @@ async def exigir_login(request: Request, chamar):
         u = auth.usuario_da_requisicao(request)
         conta = auth.conta_do_usuario(u["usuario"]) if u else None
         if not u or not conta:
-            return JSONResponse({"detail": "Entre na sua conta para continuar."}, status_code=401)
+            return JSONResponse(
+                error_payload("Entre na sua conta para continuar.", ErrorCode.AUTH_REQUIRED),
+                status_code=401,
+                headers={"X-Request-Id": rid},
+            )
         u = {**u, "conta_id": conta}
         request.state.usuario = u
         # Recurso de outra empresa responde igual a um que não existe.
         if caminho not in SEM_RECURSO:
             ws = _workspace_do_caminho(caminho)
             if not ws or not workspace_da_conta(ws, conta):
-                return JSONResponse({"detail": "Não encontrado."}, status_code=404)
-    return await chamar(request)
+                return JSONResponse(
+                    error_payload("Não encontrado.", ErrorCode.NOT_FOUND),
+                    status_code=404,
+                    headers={"X-Request-Id": rid},
+                )
+    resp = await chamar(request)
+    resp.headers.setdefault("X-Request-Id", rid)
+    return resp
 
 
 @app.post("/api/login")
@@ -711,13 +725,8 @@ def decidir_divergencia(request: Request, did: int, corpo: dict):
     acao = corpo.get("acao")
     comentario = (corpo.get("comentario") or "").strip()
     if acao == "rejeitar" and len(comentario) < 3:
-        raise HTTPException(400, "Escreva o motivo da rejeição. Ele vai para o relatório do fornecedor.")
-    try:
-        r = conciliacao.decidir(did, acao, comentario, u["nome"])
-    except LookupError as e:
-        raise HTTPException(404, str(e))
-    except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise DomainValidationError("Escreva o motivo da rejeição. Ele vai para o relatório do fornecedor.")
+    r = conciliacao.decidir(did, acao, comentario, u["nome"])
     r["msg"] = {"aprovada": "Aprovada. A nota segue para pagamento.", "rejeitada": "Rejeitada. Fica registrada para cobrar o fornecedor.",
                 "aberta": "Reaberta. Voltou para a fila."}[r["status"]]
     return r

@@ -15,11 +15,18 @@ import os
 import secrets
 import time
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from . import db
 from . import config
 from .config import DADOS
+from .core.errors import (
+    AuthenticationError,
+    AuthorizationError,
+    DomainValidationError,
+    ErrorCode,
+    RateLimitError,
+)
 from .seed import CONTA_DEMO
 
 COOKIE = "concilia_sessao"
@@ -74,18 +81,18 @@ def criar_usuarios_padrao():
 def validar_usuario(usuario, nome, senha, perfil="operador") -> tuple[str, str]:
     """Confere os dados de um usuário novo sem gravar nada. Devolve (usuario, nome) já normalizados."""
     if not all(isinstance(v, str) for v in (usuario, nome, senha)):
-        raise HTTPException(400, "Informe nome, usuário e senha.")
+        raise DomainValidationError("Informe nome, usuário e senha.")
     usuario, nome = usuario.strip().lower(), nome.strip()
     if not re.fullmatch(r"[a-z0-9._@-]{3,60}", usuario):
-        raise HTTPException(400, "O usuário deve ter de 3 a 60 letras sem acento, números, ponto, hífen ou @.")
+        raise DomainValidationError("O usuário deve ter de 3 a 60 letras sem acento, números, ponto, hífen ou @.")
     if len(nome) < 2:
-        raise HTTPException(400, "Informe o nome da pessoa.")
+        raise DomainValidationError("Informe o nome da pessoa.")
     if len(senha) < 8:
-        raise HTTPException(400, "A senha precisa ter pelo menos 8 caracteres.")
+        raise DomainValidationError("A senha precisa ter pelo menos 8 caracteres.")
     if perfil not in PERFIS:
-        raise HTTPException(400, "Perfil inválido.")
+        raise DomainValidationError("Perfil inválido.")
     if db.q("SELECT 1 FROM usuarios WHERE usuario=?", (usuario,)):
-        raise HTTPException(400, "Esse usuário já existe. Escolha outro.")
+        raise DomainValidationError("Esse usuário já existe. Escolha outro.")
     return usuario, nome
 
 
@@ -137,17 +144,17 @@ _erros_login: dict[str, list[float]] = {}
 
 def entrar(usuario, senha) -> tuple[str, dict]:
     if not isinstance(usuario, str) or not isinstance(senha, str):
-        raise HTTPException(400, "Informe usuário e senha.")
+        raise DomainValidationError("Informe usuário e senha.")
     usuario = usuario.strip().lower()
     agora = time.time()
     recentes = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
     if len(recentes) >= LIMITE_TENTATIVAS:
         espera = int(BLOQUEIO_SEGUNDOS - (agora - recentes[0])) // 60 + 1
-        raise HTTPException(429, f"Muitas tentativas erradas. Tente de novo em {espera} min.")
+        raise RateLimitError(f"Muitas tentativas erradas. Tente de novo em {espera} min.")
     u = db.q("SELECT * FROM usuarios WHERE usuario=?", (usuario,), um=True)
     if not u or not confere_senha(senha, u["senha_hash"]):
         _erros_login[usuario] = [*recentes, agora]
-        raise HTTPException(401, "Usuário ou senha incorretos.")
+        raise AuthenticationError("Usuário ou senha incorretos.", code=ErrorCode.AUTH_INVALID_CREDENTIALS)
     _erros_login.pop(usuario, None)
     publico = {"usuario": u["usuario"], "nome": u["nome"], "perfil": u["perfil"]}
     return sessao_para(publico), publico
@@ -178,7 +185,7 @@ def usuario_da_requisicao(request: Request) -> dict | None:
 def exigir(request: Request, perfil_minimo: str) -> dict:
     u = getattr(request.state, "usuario", None) or usuario_da_requisicao(request)
     if not u:
-        raise HTTPException(401, "Entre na sua conta para continuar.")
+        raise AuthenticationError("Entre na sua conta para continuar.", code=ErrorCode.AUTH_REQUIRED)
     if PERFIS.get(u["perfil"], 0) < PERFIS[perfil_minimo]:
-        raise HTTPException(403, f"Só {NOMES[perfil_minimo].lower()} ou acima pode fazer isso.")
+        raise AuthorizationError(f"Só {NOMES[perfil_minimo].lower()} ou acima pode fazer isso.", code=ErrorCode.AUTH_FORBIDDEN)
     return u

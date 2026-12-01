@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from .. import config, db, pipeline
+from ..core.errors import ErrorCode
 from .auth import autorizar_integracao
 
 
@@ -46,23 +47,24 @@ def _sanitizar_envio(envio: dict) -> dict:
     resposta["erro_mensagem"] = None
 
     if erro_interno:
-        if "já foi enviado" in str(erro_interno).lower():
-            resposta["erro_codigo"] = "DUPLICATE_DOCUMENT"
+        texto_erro = str(erro_interno)
+        if texto_erro.startswith(f"[{ErrorCode.DUPLICATE_DOCUMENT.value}]") or "já foi enviado" in texto_erro.lower():
+            resposta["erro_codigo"] = ErrorCode.DUPLICATE_DOCUMENT.value
             resposta["erro_mensagem"] = (
                 "O documento já havia sido recebido anteriormente e não foi importado novamente."
             )
-        elif resposta.get("status") == "recusado":
-            resposta["erro_codigo"] = "DOCUMENTS_REJECTED"
+        elif texto_erro.startswith(f"[{ErrorCode.DOCUMENTS_REJECTED.value}]") or resposta.get("status") == "recusado":
+            resposta["erro_codigo"] = ErrorCode.DOCUMENTS_REJECTED.value
             resposta["erro_mensagem"] = (
                 "O envio não contém documentos válidos para processamento."
             )
-        elif resposta.get("status") == "falhou":
-            resposta["erro_codigo"] = "PROCESSING_FAILED"
+        elif texto_erro.startswith(f"[{ErrorCode.PROCESSING_FAILED.value}]") or resposta.get("status") == "falhou":
+            resposta["erro_codigo"] = ErrorCode.PROCESSING_FAILED.value
             resposta["erro_mensagem"] = (
                 "Não foi possível concluir o processamento. Consulte o suporte."
             )
         else:
-            resposta["erro_codigo"] = "PROCESSING_ERROR"
+            resposta["erro_codigo"] = ErrorCode.PROCESSING_ERROR.value
             resposta["erro_mensagem"] = (
                 "Ocorreu um problema no processamento. Consulte o suporte."
             )

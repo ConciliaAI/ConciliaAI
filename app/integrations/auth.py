@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException, Request
 
 from .. import db
+from ..core.errors import AuthenticationError, AuthorizationError, ConciliaError, ErrorCode
 from .security import hash_token, token_confere
 
 
@@ -20,14 +21,8 @@ def _agora_utc() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def autenticar_integracao(request: Request) -> dict:
-    """Valida Bearer token e retorna a integração com workspace derivado do cadastro."""
-    cabecalho = request.headers.get("Authorization", "")
-    match = _RE_BEARER.fullmatch(cabecalho)
-    if not match:
-        raise HTTPException(401, "Credencial de integração ausente ou inválida.")
-
-    token = match.group(1)
+def validar_token_integracao(token: str) -> dict:
+    """Valida token de integração no domínio sem acoplamento HTTP."""
     hash_recebido = hash_token(token)
     integracao = db.q(
         """SELECT id, nome, ws, token_hash, permissoes, ativa, expira_em, revogada_em
@@ -36,9 +31,15 @@ def autenticar_integracao(request: Request) -> dict:
         um=True,
     )
     if not integracao or not token_confere(token, integracao["token_hash"]):
-        raise HTTPException(401, "Credencial de integração inválida.")
+        raise AuthenticationError(
+            "Credencial de integração inválida.",
+            code=ErrorCode.INTEGRATION_AUTH_INVALID,
+        )
     if not integracao["ativa"] or integracao["revogada_em"]:
-        raise HTTPException(401, "Credencial de integração revogada ou inativa.")
+        raise AuthenticationError(
+            "Credencial de integração revogada ou inativa.",
+            code=ErrorCode.INTEGRATION_AUTH_INVALID,
+        )
 
     if integracao["expira_em"]:
         try:
@@ -46,12 +47,40 @@ def autenticar_integracao(request: Request) -> dict:
             if expira.tzinfo is None:
                 expira = expira.replace(tzinfo=timezone.utc)
         except ValueError:
-            raise HTTPException(401, "Credencial de integração inválida.") from None
+            raise AuthenticationError(
+                "Credencial de integração inválida.",
+                code=ErrorCode.INTEGRATION_AUTH_INVALID,
+            ) from None
         if expira <= datetime.now(timezone.utc):
-            raise HTTPException(401, "Credencial de integração expirada.")
+            raise AuthenticationError(
+                "Credencial de integração expirada.",
+                code=ErrorCode.INTEGRATION_AUTH_INVALID,
+            )
 
     integracao["permissoes"] = json.loads(integracao["permissoes"] or "[]")
     return integracao
+
+
+def verificar_escopo_integracao(integracao: dict, escopo: str) -> None:
+    """Valida se a integração possui o escopo exigido."""
+    if escopo not in integracao.get("permissoes", []):
+        raise AuthorizationError(
+            "A integração não possui permissão para esta operação.",
+            code=ErrorCode.INTEGRATION_FORBIDDEN,
+        )
+
+
+def autenticar_integracao(request: Request) -> dict:
+    """Valida Bearer token e retorna a integração com workspace derivado do cadastro."""
+    cabecalho = request.headers.get("Authorization", "")
+    match = _RE_BEARER.fullmatch(cabecalho)
+    if not match:
+        raise HTTPException(401, "Credencial de integração ausente ou inválida.")
+
+    try:
+        return validar_token_integracao(match.group(1))
+    except ConciliaError as erro:
+        raise HTTPException(erro.status_code, erro.message) from None
 
 
 def _registrar_decisao(integracao: dict, request: Request, acao: str, status: int) -> None:
@@ -74,8 +103,10 @@ def _registrar_decisao(integracao: dict, request: Request, acao: str, status: in
 
 
 def exigir_escopo(integracao: dict, escopo: str) -> None:
-    if escopo not in integracao.get("permissoes", []):
-        raise HTTPException(403, "A integração não possui permissão para esta operação.")
+    try:
+        verificar_escopo_integracao(integracao, escopo)
+    except ConciliaError as erro:
+        raise HTTPException(erro.status_code, erro.message) from None
 
 
 def autorizar_integracao(request: Request, escopo: str) -> dict:

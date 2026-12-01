@@ -9,11 +9,16 @@ import hashlib
 from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree as ET
 
+from .core.errors import DomainValidationError, ErrorCode
+
 MAX_XML_BYTES = 25 * 1024 * 1024
 
 
-class XMLFiscalErro(ValueError):
-    pass
+class XMLFiscalErro(DomainValidationError):
+    """Erro de validação estrutural ou semântica em XML fiscal."""
+
+    default_code = ErrorCode.FISCAL_XML_INVALID
+    default_status_code = 400
 
 
 def local(tag: str) -> str:

@@ -21,6 +21,7 @@ import re
 import secrets
 
 from .analise import chave_nome, norm
+from .core.errors import ConciliaError, ErrorCode
 
 MIN_TEXTO = 25          # letras e números lidos na página; com menos, não dá para saber o que há nela
 MIN_SCORE = 0.6         # linha de OCR lida com menos certeza que isto não entra na imagem
@@ -28,8 +29,11 @@ MAX_LADO = 1568
 RE_CODIGO = re.compile(r"\[[A-Z]+_[0-9A-F]{8}\]")
 
 
-class FalhaProtecao(RuntimeError):
+class FalhaProtecao(ConciliaError, RuntimeError):
     """A página ou o documento não pode ser enviado à IA. A mensagem nunca traz o dado encontrado."""
+
+    default_code = ErrorCode.PROTECTION_FAILED
+    default_status_code = 422
 
 
 # ------------------------------------------------------------------ padrões

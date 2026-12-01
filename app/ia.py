@@ -19,6 +19,7 @@ import threading
 import time
 
 from . import config  # noqa: F401  (lê o .env antes de procurar as chaves)
+from .core.errors import ErrorCode, ExternalServiceError
 
 TIMEOUT = float(os.environ.get("CONCILIA_IA_TIMEOUT", "45"))
 
@@ -33,8 +34,11 @@ PROVEDORES = {
 ORDEM_PADRAO = ["gemini", "mistral", "openrouter"]
 
 
-class SemIA(RuntimeError):
+class SemIA(ExternalServiceError):
     """Nenhuma IA disponível (sem chave ou todas em pausa/falhando)."""
+
+    default_code = ErrorCode.AI_UNAVAILABLE
+    default_status_code = 503
 
 
 class _Falha(Exception):
