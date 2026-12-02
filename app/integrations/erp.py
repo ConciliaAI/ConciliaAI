@@ -3,11 +3,13 @@
 As rotas deste módulo não usam cookies/sessões humanas. Cada endpoint declara
 exigir_integracao(<escopo>) e obtém o workspace exclusivamente da credencial.
 """
+import asyncio
 import hashlib
 import json
 import re
 from uuid import uuid4
 from pathlib import Path
+import time
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
@@ -28,6 +30,8 @@ from .auth import autorizar_integracao
 router = APIRouter(prefix="/api/erp/v1", tags=["Integração ERP"])
 
 MAX_ARQUIVOS = 20
+LEASE_SEGUNDOS = 90
+HEARTBEAT_SEGUNDOS = 20
 EXTENSOES_PERMITIDAS = {
     ".xml", ".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
     ".bmp", ".webp", ".zip",
@@ -145,22 +149,55 @@ async def receber_documentos(
         digest.update(conteudo)
     fingerprint = digest.hexdigest()
     agora = db.agora()
-    tentativa_id = uuid4().hex  # identidade imutável desta execução, mesmo após desbloqueio
+    agora_ts = time.time()
+    lease_ate = agora_ts + LEASE_SEGUNDOS
+    tentativa_id = uuid4().hex  # fencing token: cada tomada de posse recebe nova identidade
 
     # BEGIN IMMEDIATE serializa reservas concorrentes antes de qualquer efeito no pipeline.
     def reservar(conn):
         existente = conn.execute(
-            """SELECT fingerprint, status, envio_id, resposta_status, resposta_json
+            """SELECT fingerprint, status, envio_id, resposta_status, resposta_json,
+                      tentativa_id, lease_expires_at
                FROM integracao_requisicoes WHERE integracao_id=? AND chave=?""",
             (integracao["id"], idempotency_key),
         ).fetchone()
         if existente:
-            return dict(existente), False
+            registro = dict(existente)
+            if registro["fingerprint"] != fingerprint or registro["status"] == "concluido":
+                return registro, False
+            if registro["status"] == "processando":
+                if registro["envio_id"] is not None:
+                    if registro["lease_expires_at"] is not None and registro["lease_expires_at"] <= agora_ts:
+                        conn.execute(
+                            """UPDATE integracao_requisicoes SET status='indeterminado', atualizada_em=?
+                               WHERE integracao_id=? AND chave=? AND status='processando'
+                                 AND lease_expires_at<=? AND envio_id IS NOT NULL""",
+                            (agora, integracao["id"], idempotency_key, agora_ts),
+                        )
+                        registro["status"] = "indeterminado"
+                    return registro, False
+                if registro["lease_expires_at"] is None or registro["lease_expires_at"] > agora_ts:
+                    return registro, False
+                # A lease expirou sem envio associado: uma nova tentativa pode assumir a reserva.
+                cur = conn.execute(
+                    """UPDATE integracao_requisicoes
+                       SET tentativa_id=?, lease_expires_at=?, heartbeat_em=?, atualizada_em=?
+                       WHERE integracao_id=? AND chave=? AND status='processando'
+                         AND envio_id IS NULL AND lease_expires_at<=?""",
+                    (tentativa_id, lease_ate, agora_ts, agora, integracao["id"], idempotency_key, agora_ts),
+                )
+                return (None, True) if cur.rowcount == 1 else (registro, False)
+            if registro["status"] == "indeterminado" and registro["envio_id"] is None:
+                # Não desbloqueia automaticamente estados indeterminados: exigem reconciliação admin.
+                return registro, False
+            return registro, False
         conn.execute(
             """INSERT INTO integracao_requisicoes
-               (integracao_id, chave, fingerprint, tentativa_id, status, criada_em, atualizada_em)
-               VALUES(?,?,?,?,'processando',?,?)""",
-            (integracao["id"], idempotency_key, fingerprint, tentativa_id, agora, agora),
+               (integracao_id, chave, fingerprint, tentativa_id, lease_expires_at,
+                heartbeat_em, status, criada_em, atualizada_em)
+               VALUES(?,?,?,?,?,?,'processando',?,?)""",
+            (integracao["id"], idempotency_key, fingerprint, tentativa_id,
+             lease_ate, agora_ts, agora, agora),
         )
         conn.execute(
             """INSERT INTO integracao_eventos
@@ -191,15 +228,44 @@ async def receber_documentos(
             "O processamento anterior ficou indeterminado. A chave permanece bloqueada para evitar duplicidade; solicite reconciliação operacional.",
         )
 
+    def renovar_lease():
+        instante = time.time()
+        def renovar(conn):
+            cur = conn.execute(
+                """UPDATE integracao_requisicoes
+                   SET lease_expires_at=?, heartbeat_em=?, atualizada_em=?
+                   WHERE integracao_id=? AND chave=? AND tentativa_id=?
+                     AND status='processando' AND envio_id IS NULL
+                     AND lease_expires_at>?""",
+                (instante + LEASE_SEGUNDOS, instante, db.agora(),
+                 integracao["id"], idempotency_key, tentativa_id, instante),
+            )
+            return cur.rowcount == 1
+        return db.transacao(renovar)
+
+    async def manter_lease():
+        while True:
+            await asyncio.sleep(HEARTBEAT_SEGUNDOS)
+            try:
+                renovada = await run_in_threadpool(renovar_lease)
+            except Exception:
+                # A lease vence naturalmente; sem confirmação de renovação não há takeover seguro.
+                continue
+            if not renovada:
+                return
+
     def vincular_envio(conn, envio_id):
+        instante = time.time()
         cur = conn.execute(
             """UPDATE integracao_requisicoes SET envio_id=?, atualizada_em=?
-               WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'""",
-            (envio_id, db.agora(), integracao["id"], idempotency_key, tentativa_id),
+               WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'
+                 AND envio_id IS NULL AND lease_expires_at>?""",
+            (envio_id, db.agora(), integracao["id"], idempotency_key, tentativa_id, instante),
         )
         if cur.rowcount != 1:
             raise RuntimeError("A reserva idempotente não pôde ser vinculada ao envio.")
 
+    heartbeat = asyncio.create_task(manter_lease())
     try:
         resultado = await run_in_threadpool(
             pipeline.criar_envio,
@@ -252,9 +318,10 @@ async def receber_documentos(
                 """UPDATE integracao_requisicoes
                    SET status='concluido', envio_id=?, resposta_status=?,
                        resposta_json=?, atualizada_em=?
-                   WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'""",
+                   WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'
+                     AND envio_id=?""",
                 (envio_id, codigo_http, resposta_json, finalizado,
-                 integracao["id"], idempotency_key, tentativa_id),
+                 integracao["id"], idempotency_key, tentativa_id, envio_id),
             )
             if cur.rowcount != 1:
                 raise RuntimeError("Não foi possível finalizar a reserva idempotente.")
@@ -291,6 +358,12 @@ async def receber_documentos(
         except Exception:
             pass
         raise
+    finally:
+        heartbeat.cancel()
+        try:
+            await heartbeat
+        except asyncio.CancelledError:
+            pass
 
 
 @router.get("/documents", response_model=ErpEnviosListaResponse)
