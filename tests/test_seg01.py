@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import auth, config, db, seed
-from app.core.errors import AuthenticationError
+from app.core.errors import AuthenticationError, DomainValidationError
 from app.main import app
 
 
@@ -55,3 +55,14 @@ def test_producao_rejeita_acesso_livre(monkeypatch):
     with pytest.raises(RuntimeError, match="CONCILIA_ACESSO_LIVRE"):
         with TestClient(app):
             pass
+
+
+def test_producao_rejeita_senha_padrao_em_conta_real(monkeypatch):
+    monkeypatch.setattr(config, "PRODUCAO", False)
+    cid = seed.criar_conta("Empresa Teste Seg01 Senha")
+    auth.criar_usuario(cid, "seg01_senhalegada", "Usuario Legado", "admin123", "operador")
+    monkeypatch.setattr(config, "PRODUCAO", True)
+    with pytest.raises(AuthenticationError):
+        auth.entrar("seg01_senhalegada", "admin123")
+    with pytest.raises(DomainValidationError, match="senha demonstrativa"):
+        auth.validar_usuario("seg01_novo", "Novo Usuario", "operador123")
