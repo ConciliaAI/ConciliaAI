@@ -4,6 +4,7 @@ from __future__ import annotations
 from .. import auth, config, db, ia, seed
 from ..core.errors import AuthorizationError, DomainValidationError
 from .common import documentos_da_conta
+from .workspace_acl import listar_permitidos
 
 
 def login(usuario, senha) -> tuple[str, dict]:
@@ -81,7 +82,5 @@ def obter_estado(usuario: dict | None) -> dict:
             else None
         ),
         # Só os workspaces (clientes) da conta de quem entrou.
-        "clientes": db.q("SELECT * FROM workspaces WHERE conta_id=? ORDER BY ordem", (conta_id,))
-        if usuario
-        else [],
+        "clientes": listar_permitidos({**usuario, "conta_id": conta_id}) if usuario else [],
     }
