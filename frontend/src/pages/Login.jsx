@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../api'
 import Logo from '../components/Logo'
 
@@ -12,6 +12,33 @@ export default function Login({ aoEntrar, cadastroAberto = true }) {
   const [nome, setNome] = useState('')
   const [erro, setErro] = useState('')
   const [enviando, setEnviando] = useState(false)
+  const [conviteToken] = useState(() => window.location.hash.startsWith('#convite=')
+    ? decodeURIComponent(window.location.hash.slice('#convite='.length)) : '')
+  const [convite, setConvite] = useState(null)
+  const [senhaConvite, setSenhaConvite] = useState('')
+  const [ativado, setAtivado] = useState(false)
+
+  useEffect(() => {
+    if (!conviteToken) return
+    api.get('/api/convites/validar?token=' + encodeURIComponent(conviteToken))
+      .then(setConvite)
+      .catch((err) => setErro(err.message))
+  }, [conviteToken])
+
+  async function ativar(e) {
+    e.preventDefault()
+    setEnviando(true)
+    setErro('')
+    try {
+      await api.post('/api/convites/ativar', { token: conviteToken, senha: senhaConvite })
+      setUsuario(convite.usuario)
+      setSenha('')
+      setSenhaConvite('')
+      setAtivado(true)
+      window.location.hash = 'documentos'
+    } catch (err) { setErro(err.message) }
+    finally { setEnviando(false) }
+  }
   const criando = modo === 'criar'
 
   async function entrar(e) {
@@ -33,6 +60,29 @@ export default function Login({ aoEntrar, cadastroAberto = true }) {
   }
 
   const campo = 'w-full rounded-xl border border-borda bg-white px-4 py-3 text-[0.9375rem] outline-none focus:border-confere focus:ring-2 focus:ring-confere/25'
+  if (conviteToken && !ativado) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-white p-5">
+        <form className="grid w-full max-w-md gap-4 rounded-2xl border border-borda p-7" onSubmit={ativar}>
+          <Logo />
+          <h1 className="text-2xl font-extrabold">Ativar convite</h1>
+          {convite && <>
+            <p className="text-sm text-apoio">Olá, {convite.nome}. Sua conta @{convite.usuario} será criada como {convite.perfil}.</p>
+            <label className="grid gap-1.5 text-sm font-medium">Crie sua senha (mínimo 12 caracteres)
+              <input className={campo} type="password" minLength={12} maxLength={256} required
+                autoComplete="new-password" value={senhaConvite}
+                onChange={(e) => setSenhaConvite(e.target.value)} />
+            </label>
+            <button className="rounded-xl bg-confere py-3 font-bold text-white disabled:opacity-60"
+              disabled={enviando}>{enviando ? 'Ativando…' : 'Ativar conta'}</button>
+          </>}
+          {erro && <p role="alert" className="rounded-xl bg-erro-fundo p-3 text-sm text-erro">{erro}</p>}
+          {!convite && !erro && <p className="text-sm text-apoio">Validando convite…</p>}
+        </form>
+      </main>
+    )
+  }
+
   return (
     <div className="grid min-h-screen bg-white lg:grid-cols-[minmax(0,46%)_1fr]">
       <main className="flex flex-col items-center justify-center px-4 py-12">
@@ -41,6 +91,7 @@ export default function Login({ aoEntrar, cadastroAberto = true }) {
             <Logo />
             <div className="grid gap-1.5">
               <h1 className="text-[2rem] font-extrabold">{criando ? 'Criar conta' : 'Bem-vindo de volta'}</h1>
+              {ativado && <p className="text-sm font-bold text-confere">Convite ativado! Entre com a senha que você criou.</p>}
               <p className="text-sm text-apoio">
                 {criando ? 'Uma conta para a sua empresa. Depois você cria um workspace para cada cliente.' : 'Entre para conferir seus documentos.'}
               </p>
