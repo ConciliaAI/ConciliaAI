@@ -50,3 +50,22 @@ def test_contadores_sao_separados_por_ip_e_janela(monkeypatch):
 
     instante[0] += rate_limit.JANELA_SEGUNDOS
     assert rate_limit.consumir_limite(_request()) is None
+
+
+def test_middleware_retorna_429_antes_do_isolamento_apos_limite(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    db.x("DELETE FROM api_rate_limits")
+    rate_limit._ultima_limpeza = 0
+    monkeypatch.setattr(rate_limit.time, "time", lambda: 1_800_000_000)
+
+    with TestClient(create_app()) as client:
+        for _ in range(rate_limit.LIMITES["api"]):
+            resposta = client.get("/api/rota-inexistente")
+            assert resposta.status_code == 401
+        bloqueada = client.get("/api/rota-inexistente")
+
+    assert bloqueada.status_code == 429
+    assert int(bloqueada.headers["Retry-After"]) > 0
+    assert bloqueada.json()["error_code"] == "AUTH_RATE_LIMITED"
