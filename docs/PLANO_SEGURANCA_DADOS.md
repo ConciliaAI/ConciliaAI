@@ -8,7 +8,7 @@ Branch de trabalho: `feature/seguranca-e-engenharia-de-dados`, originada da `dev
 | SEG.03a — cookies Secure e proteção por origem | Implementado, aguardando homologação | `tests/test_seg03.py` |
 | SEG.03b — renovação de sessão e revogação ampliada | Renovação após 10h e limite absoluto de 24h implementados; aguardando homologação e testes | `tests/test_seg03_automatico.py`, `frontend/src/sessao.test.js` |
 | SEG.02 — matriz RBAC / operações e workspace | Duas fases implementadas; execução e homologação da fase 2 pendentes | `tests/test_seg02_rbac.py`, `tests/test_seg02_workspaces.py`, `tests/test_isolamento.py` |
-| SEG.04 — cadastros, convites e escalonamento de perfil | Pendente | Testes futuros |
+| SEG.04 — cadastros, convites e escalonamento de perfil | Implementado; aguardando testes e homologação | `tests/test_seg04_convites.py` |
 | DADOS.01 — rastreabilidade e preservação de originais | A auditar | Testes futuros |
 | DADOS.02 — modelo canônico de dados fiscais | Pendente | Testes futuros |
 | DADOS.03 — valores monetários em Decimal | Pendente | Testes futuros |
@@ -135,3 +135,29 @@ npm test
 npm run build
 cd ..
 ```
+
+## SEG.04 — convites e controle de privilégios
+
+- Administradores geram convites em **Configurações → Usuários**. Cada convite contém um token aleatório de 256 bits, armazenado apenas como SHA-256, com validade de 24 horas e uso único.
+- O link é mostrado **uma única vez** após a emissão. A aplicação não envia e-mails automaticamente: quem administra deve copiar e compartilhar o link com o destinatário por canal confiável.
+- O destinatário ativa a conta no formulário de convite, escolhe sua própria senha (12 a 256 caracteres) e depois faz login. A ativação é transacional e usa atualização condicional para impedir consumo simultâneo ou reaproveitamento.
+- Convites só podem criar usuários `operador` e `revisor`, com lista de workspaces validada na mesma conta. A política é aplicada na mesma transação de ativação, impedindo exposição temporária de workspaces não autorizados.
+- É possível listar e revogar convites pendentes por usuário. Novo convite para o mesmo login substitui convites anteriores pendentes. Tokens usados, expirados e revogados são rejeitados.
+- `POST /api/usuarios/perfil` exige conta administradora, **senha administrativa atual** e usuário pertencente à mesma empresa. Não permite mudar o próprio perfil; ao alterar outro usuário, invalida todas as sessões existentes desse usuário. O admin mantém acesso integral da conta conforme SEG.02.
+- O cadastro direto legado por `POST /api/usuarios` permanece apenas para desenvolvimento/testes; **em produção é bloqueado** e deve ser substituído por convite.
+- `GET /api/convites/validar` e `POST /api/convites/ativar` são públicos e sujeitos a limite de requisições específico. `POST /api/convites/criar`, listagem/revogação e alteração de perfis exigem RBAC de administrador.
+- Convites não são enviados por e-mail por não existir integração de entrega verificada. O token aparece apenas no link, não em listagem posterior, registro ou resposta de consulta.
+
+### Validar SEG.04 no Windows
+
+```bat
+git pull --ff-only origin feature/seguranca-e-engenharia-de-dados
+.\\.venv\\Scripts\\python.exe -m pytest -q tests/test_seg04_convites.py tests/test_seg02_workspaces.py tests/test_seg02_rbac.py tests/test_isolamento.py
+.\\.venv\\Scripts\\python.exe -m pytest -q tests
+cd frontend
+npm test
+npm run build
+cd ..
+```
+
+Em homologação manual: gerar convite para operador em workspace restrito, copiar o link, abrir em janela anônima, escolher senha, entrar e validar `404` para clientes não vinculados. Conferir convite expirado/revogado, revogação do próprio convite e mudança de perfil com senha administrativa. A `develop` não deve ser alterada antes da aprovação.
