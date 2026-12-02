@@ -401,6 +401,16 @@ CREATE TABLE IF NOT EXISTS usuario_workspaces(
   FOREIGN KEY(ws) REFERENCES workspaces(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS i_usuario_workspaces_ws ON usuario_workspaces(ws);
+-- Convites são armazenados exclusivamente como hash SHA-256; nunca em claro.
+CREATE TABLE IF NOT EXISTS convites_usuarios(
+  token_hash TEXT PRIMARY KEY, conta_id TEXT NOT NULL,
+  usuario TEXT NOT NULL, nome TEXT NOT NULL, perfil TEXT NOT NULL,
+  workspaces_json TEXT NOT NULL, restrito INTEGER NOT NULL,
+  criado_por TEXT NOT NULL, criado_em REAL NOT NULL,
+  expira_em REAL NOT NULL, consumido_em REAL, revogado_em REAL,
+  FOREIGN KEY(conta_id) REFERENCES contas(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS i_convites_usuarios_conta ON convites_usuarios(conta_id);
 -- Conciliação: a nota fiscal é o centro; contratos e aditivos são a referência.
 CREATE TABLE IF NOT EXISTS fornecedores(
   id INTEGER PRIMARY KEY, ws TEXT, cnpj TEXT, nome TEXT, criado_em TEXT, UNIQUE(ws, cnpj));
