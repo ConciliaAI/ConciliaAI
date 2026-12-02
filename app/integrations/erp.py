@@ -204,22 +204,39 @@ async def receber_documentos(
                 # Não desbloqueia automaticamente estados indeterminados: exigem reconciliação admin.
                 return registro, False
             return registro, False
-        conn.execute(
-            """INSERT INTO integracao_requisicoes
+        # O INSERT precisa ser atômico também no PostgreSQL. Dois workers podem
+        # observar "nenhuma reserva" no SELECT acima; ON CONFLICT/OR IGNORE faz
+        # apenas um deles conquistar a chave, sem transformar a corrida em HTTP 500.
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO integracao_requisicoes
                (integracao_id, chave, fingerprint, tentativa_id, lease_expires_at,
                 heartbeat_em, status, criada_em, atualizada_em)
                VALUES(?,?,?,?,?,?,'processando',?,?)""",
             (integracao["id"], idempotency_key, fingerprint, tentativa_id,
              lease_ate, agora_ts, agora, agora),
         )
-        conn.execute(
-            """INSERT INTO integracao_eventos
-               (integracao_id, ws, acao, endpoint, status, quando)
-               VALUES(?,?,?,?,?,?)""",
-            (integracao["id"], integracao["ws"], "recebimento_iniciado",
-             request.url.path, 202, agora),
-        )
-        return None, True
+        if cur.rowcount == 1:
+            conn.execute(
+                """INSERT INTO integracao_eventos
+                   (integracao_id, ws, acao, endpoint, status, quando)
+                   VALUES(?,?,?,?,?,?)""",
+                (integracao["id"], integracao["ws"], "recebimento_iniciado",
+                 request.url.path, 202, agora),
+            )
+            return None, True
+
+        # Outra requisição venceu a disputa pela constraint única
+        # (integracao_id, chave). Releia o estado confirmado e aplique as
+        # mesmas regras de replay/conflito/processamento abaixo.
+        concorrente = conn.execute(
+            """SELECT fingerprint, status, envio_id, resposta_status, resposta_json,
+                      tentativa_id, lease_expires_at
+               FROM integracao_requisicoes WHERE integracao_id=? AND chave=?""",
+            (integracao["id"], idempotency_key),
+        ).fetchone()
+        if concorrente is None:
+            raise RuntimeError("A reserva idempotente concorrente não pôde ser recuperada.")
+        return dict(concorrente), False
 
     existente, nova = await run_in_threadpool(db.transacao, reservar)
     if not nova:
