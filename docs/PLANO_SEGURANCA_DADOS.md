@@ -7,7 +7,7 @@ Branch de trabalho: `feature/seguranca-e-engenharia-de-dados`, originada da `dev
 | SEG.01 — credenciais demonstrativas em produção | Implementado | `tests/test_seg01.py` |
 | SEG.03a — cookies Secure e proteção por origem | Implementado, aguardando homologação | `tests/test_seg03.py` |
 | SEG.03b — renovação de sessão e revogação ampliada | Renovação após 10h e limite absoluto de 24h implementados; aguardando homologação e testes | `tests/test_seg03_automatico.py`, `frontend/src/sessao.test.js` |
-| SEG.02 — matriz RBAC / operações e workspace | Pendente | Testes futuros |
+| SEG.02 — matriz RBAC / operações e workspace | Primeira fase implementada; testes e homologação pendentes | `app/api/permissoes.py`, `tests/test_seg02_rbac.py`, `tests/test_isolamento.py` |
 | SEG.04 — cadastros, convites e escalonamento de perfil | Pendente | Testes futuros |
 | DADOS.01 — rastreabilidade e preservação de originais | A auditar | Testes futuros |
 | DADOS.02 — modelo canônico de dados fiscais | Pendente | Testes futuros |
@@ -87,3 +87,28 @@ npm run build
 ```
 
 Homologar manualmente duas abas simultâneas, timeout de 10h e expiração de 24h, logout e revogação a partir de outro dispositivo. Não integrar à develop antes da homologação.
+
+## SEG.02 — autorização por operação e isolamento
+
+Primeira fase implementada nesta branch:
+
+- As rotas sensíveis de usuários, workspaces, revisão, conciliação, envios e avaliação usam a matriz declarativa em `app/api/permissoes.py`.
+- Perfil desconhecido ou operação ausente da matriz é negado por padrão. Operações administrativas exigem `admin`; decisões e conciliação permitem `admin/revisor`; operações básicas de envio permitem os três perfis.
+- `app/auth.py` consulta o perfil **atual** do usuário no banco em cada requisição. Rebaixamento e exclusão passam a ter efeito sem esperar expirar o cookie. A promoção também passa a valer imediatamente; revisar com a equipe se deve exigir novo login ou segunda confirmação para mudanças administrativas na SEG.04.
+- Em rotas de workspace, a dependência valida novamente a titularidade da conta. O middleware continua negando recursos de outras empresas e recursos não reconhecidos com resposta `404`.
+- Não foi criado gerenciamento de permissões por usuário ou vínculo por workspace individual nesta fase. A regra atual autoriza o perfil aos workspaces da própria **conta**; concessões finas por workspace exigem desenho de modelo e política na fase seguinte.
+- Integrações ERP com token Bearer conservam sua autorização especializada.
+
+### Validar no Windows
+
+```bat
+git pull --ff-only origin feature/seguranca-e-engenharia-de-dados
+.\\.venv\\Scripts\\python.exe -m pytest -q tests/test_seg02_rbac.py tests/test_isolamento.py tests/test_seg03_automatico.py tests/test_seg03_renovacao.py tests/test_seg03_revogacao.py
+.\\.venv\\Scripts\\python.exe -m pytest -q tests
+cd frontend
+npm test
+npm run build
+cd ..
+```
+
+Não integrar à `develop` antes da homologação. A matriz por operação é um primeiro incremento da SEG.02, não o encerramento de todo o RBAC.
