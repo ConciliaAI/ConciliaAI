@@ -387,6 +387,20 @@ CREATE TABLE IF NOT EXISTS versoes_sessao_usuario(
   usuario TEXT PRIMARY KEY, versao INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY(usuario) REFERENCES usuarios(usuario) ON DELETE CASCADE
 );
+-- ACL por usuário. Ausência na tabela de políticas preserva acesso legado à conta.
+-- Política restrita com zero vínculos significa nenhum workspace permitido.
+CREATE TABLE IF NOT EXISTS politicas_workspace_usuario(
+  usuario TEXT PRIMARY KEY,
+  restrito INTEGER NOT NULL CHECK(restrito IN (0,1)),
+  FOREIGN KEY(usuario) REFERENCES usuarios(usuario) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS usuario_workspaces(
+  usuario TEXT NOT NULL, ws TEXT NOT NULL,
+  PRIMARY KEY(usuario, ws),
+  FOREIGN KEY(usuario) REFERENCES usuarios(usuario) ON DELETE CASCADE,
+  FOREIGN KEY(ws) REFERENCES workspaces(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS i_usuario_workspaces_ws ON usuario_workspaces(ws);
 -- Conciliação: a nota fiscal é o centro; contratos e aditivos são a referência.
 CREATE TABLE IF NOT EXISTS fornecedores(
   id INTEGER PRIMARY KEY, ws TEXT, cnpj TEXT, nome TEXT, criado_em TEXT, UNIQUE(ws, cnpj));
