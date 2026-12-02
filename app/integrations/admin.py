@@ -16,7 +16,7 @@ from .security import gerar_token, hash_token
 
 
 router = APIRouter(prefix="/api/integracoes", tags=["Integrações ERP"])
-PERMISSOES_VALIDAS = {"documents:write", "results:read"}
+PERMISSOES_VALIDAS = {"documents:write", "documents:read", "results:read"}
 
 
 def _administrador(request: Request) -> dict:
@@ -42,7 +42,7 @@ def _expiracao(valor):
 
 def _permissoes(valor):
     if valor is None:
-        return ["documents:write", "results:read"]
+        return ["documents:write", "documents:read", "results:read"]
     if not isinstance(valor, list) or not valor or any(not isinstance(p, str) for p in valor):
         raise HTTPException(400, "Informe uma lista não vazia de permissões.")
     if len(set(valor)) != len(valor) or not set(valor).issubset(PERMISSOES_VALIDAS):
