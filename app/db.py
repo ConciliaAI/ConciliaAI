@@ -382,6 +382,11 @@ CREATE TABLE IF NOT EXISTS usuarios(usuario TEXT PRIMARY KEY, nome TEXT, perfil 
 -- (os clientes dessa empresa) pertencem a uma conta, e ninguém enxerga os workspaces de outra conta.
 CREATE TABLE IF NOT EXISTS contas(id TEXT PRIMARY KEY, nome TEXT NOT NULL, criado_em TEXT);
 CREATE TABLE IF NOT EXISTS sessoes_encerradas(sid TEXT PRIMARY KEY, exp REAL);
+-- Versão por usuário: revoga atomicamente todas as sessões, inclusive as não rastreadas.
+CREATE TABLE IF NOT EXISTS versoes_sessao_usuario(
+  usuario TEXT PRIMARY KEY, versao INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY(usuario) REFERENCES usuarios(usuario) ON DELETE CASCADE
+);
 -- Conciliação: a nota fiscal é o centro; contratos e aditivos são a referência.
 CREATE TABLE IF NOT EXISTS fornecedores(
   id INTEGER PRIMARY KEY, ws TEXT, cnpj TEXT, nome TEXT, criado_em TEXT, UNIQUE(ws, cnpj));

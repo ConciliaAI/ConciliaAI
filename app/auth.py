@@ -130,9 +130,35 @@ def conta_do_usuario(usuario: str) -> str | None:
     return r["conta_id"] if r else None
 
 
+def _versao_sessao(usuario: str) -> int:
+    """Versão vigente da sessão; usuários antigos começam na versão zero."""
+    r = db.q("SELECT versao FROM versoes_sessao_usuario WHERE usuario=?", (usuario,), um=True)
+    return int(r["versao"]) if r else 0
+
+
 def sessao_para(publico: dict) -> str:
-    """Token de sessão para um usuário que acabou de se identificar (login ou criação da conta)."""
-    return _assinar({**publico, "exp": time.time() + DURACAO, "sid": secrets.token_hex(16)})
+    """Token assinado com versão que permite revogação global por usuário."""
+    return _assinar({**publico, "exp": time.time() + DURACAO,
+                    "sid": secrets.token_hex(16),
+                    "sv": _versao_sessao(publico["usuario"])})
+
+
+def encerrar_todas_sessoes(usuario: str) -> None:
+    """Invalida as sessões antigas do usuário, preservando as de outras pessoas.
+
+    A nova versão fica no banco compartilhado (SQLite ou PostgreSQL).
+    Até cookies legados sem sv pertencem à versão zero.
+    """
+    def revogar(_conn):
+        db.x("INSERT OR IGNORE INTO versoes_sessao_usuario(usuario, versao) VALUES(?, 0)", (usuario,))
+        alteradas = db.alterar(
+            "UPDATE versoes_sessao_usuario SET versao=versao+1 WHERE usuario=?",
+            (usuario,),
+        )
+        if alteradas != 1:
+            raise AuthenticationError("Usuário não encontrado.", code=ErrorCode.AUTH_REQUIRED)
+
+    db.transacao(revogar)
 
 
 def _assinar(dados: dict) -> str:
@@ -151,6 +177,8 @@ def _ler(token: str) -> dict | None:
         return None
     dados = json.loads(base64.urlsafe_b64decode(corpo.encode()))
     if dados.get("exp", 0) <= time.time():
+        return None
+    if not dados.get("usuario") or dados.get("sv", 0) != _versao_sessao(dados["usuario"]):
         return None
     if dados.get("sid") and db.q("SELECT 1 FROM sessoes_encerradas WHERE sid=?", (dados["sid"],)):
         return None  # a pessoa clicou em "Sair": o cookie copiado antes não vale mais
@@ -226,6 +254,9 @@ def renovar_sessao(request: Request) -> str:
         raise AuthenticationError("Usuário não encontrado.", code=ErrorCode.AUTH_REQUIRED)
 
     def rotacionar(conn):
+        # Revogação global pode ocorrer entre a leitura do cookie e a transação.
+        if dados.get("sv", 0) != _versao_sessao(dados["usuario"]):
+            raise AuthenticationError("Sessão revogada.", code=ErrorCode.AUTH_REQUIRED)
         cur = conn.execute(
             """INSERT OR IGNORE INTO sessoes_encerradas(sid, exp)
                VALUES(?,?)""",

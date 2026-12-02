@@ -55,6 +55,15 @@ def renovar_sessao(request: Request):
     return r
 
 
+@router.post("/api/sessao/encerrar-todas")
+def encerrar_todas(request: Request, u: dict = Depends(exigir_perfil("operador"))):
+    """Encerra todas as sessões do próprio usuário, inclusive a atual."""
+    auth.encerrar_todas_sessoes(u["usuario"])
+    resposta = JSONResponse({"ok": True})
+    resposta.delete_cookie(auth.COOKIE)
+    return resposta
+
+
 @router.post("/api/sair")
 def sair(request: Request):
     auth.sair(request)
