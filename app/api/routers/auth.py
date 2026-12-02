@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from ... import auth, config
 from ...services import auth_service
-from ..dependencies import exigir_perfil
+from ..dependencies import exigir_operacao
 from ..schemas.auth import (
     CriarContaRequest,
     CriarUsuarioRequest,
@@ -35,12 +35,12 @@ def criar_conta(corpo: CriarContaRequest):
 
 
 @router.get("/api/usuarios", response_model=list[UsuarioPublicoResponse])
-def usuarios_da_conta(u: dict = Depends(exigir_perfil("admin"))):
+def usuarios_da_conta(u: dict = Depends(exigir_operacao("usuarios.listar"))):
     return auth_service.listar_usuarios(u["conta_id"])
 
 
 @router.post("/api/usuarios", response_model=UsuarioPublicoResponse)
-def cadastrar_usuario(corpo: CriarUsuarioRequest, u: dict = Depends(exigir_perfil("admin"))):
+def cadastrar_usuario(corpo: CriarUsuarioRequest, u: dict = Depends(exigir_operacao("usuarios.criar"))):
     """O administrador da conta cadastra outra pessoa da empresa."""
     return auth_service.cadastrar_usuario(u["conta_id"], corpo.model_dump(exclude_unset=True))
 
@@ -62,7 +62,7 @@ def renovar_sessao(request: Request):
 
 
 @router.post("/api/sessao/encerrar-todas")
-def encerrar_todas(request: Request, u: dict = Depends(exigir_perfil("operador"))):
+def encerrar_todas(request: Request, u: dict = Depends(exigir_operacao("sessao.encerrar_todas"))):
     """Encerra todas as sessões do próprio usuário, inclusive a atual."""
     auth.encerrar_todas_sessoes(u["usuario"])
     resposta = JSONResponse({"ok": True})
