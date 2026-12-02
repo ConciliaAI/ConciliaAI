@@ -13,7 +13,7 @@ class CriarIntegracaoRequest(BaseRequest):
     ws: Any = Field(default=None, description="ID do workspace vinculado à credencial.", json_schema_extra={"type": "string"})
     permissoes: Any = Field(
         default=None,
-        description="Lista de escopos (documents:write, results:read).",
+        description="Lista de escopos: documents:write (envio), documents:read (status e contagens), results:read (dados fiscais estruturados).",
         json_schema_extra={"type": "array"},
     )
     expira_em: Any = Field(
