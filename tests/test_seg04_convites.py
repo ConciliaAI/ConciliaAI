@@ -2,10 +2,17 @@
 from concurrent.futures import ThreadPoolExecutor
 import secrets
 
+import pytest
 from fastapi.testclient import TestClient
 from app import auth, config, db, seed
 from app.main import app
 from app.services import convites_service
+
+
+@pytest.fixture(autouse=True)
+def ambiente_isolado(monkeypatch):
+    monkeypatch.setattr(config, "ACESSO_LIVRE", False)
+    monkeypatch.setattr(config, "PRODUCAO", False)
 
 
 def preparar():
