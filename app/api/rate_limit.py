@@ -25,6 +25,7 @@ _ultima_limpeza = 0
 LIMITES = {
     "login": 60,
     "cadastro": 5,
+    "ativar_convite": 10,
     "erp": 60,
     "api": 120,
 }
@@ -33,6 +34,8 @@ LIMITES = {
 def _grupo(caminho: str) -> str:
     if caminho == "/api/login":
         return "login"
+    if caminho in ("/api/convites/ativar", "/api/convites/validar"):
+        return "ativar_convite"
     if caminho == "/api/contas":
         return "cadastro"
     if caminho.startswith("/api/erp/v1/"):
