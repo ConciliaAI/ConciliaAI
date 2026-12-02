@@ -210,6 +210,10 @@ function Usuarios({ conta, eu, admin, avisar }) {
   const [lista, setLista] = useState(null)
   const [form, setForm] = useState({ nome: '', usuario: '', senha: '', perfil: 'operador' })
   const [enviando, setEnviando] = useState(false)
+  const [selecionado, setSelecionado] = useState('')
+  const [politica, setPolitica] = useState(null)
+  const [workspaces, setWorkspaces] = useState([])
+  const [salvandoAcesso, setSalvandoAcesso] = useState(false)
   const carregar = useCallback(() => api.get('/api/usuarios').then(setLista).catch(() => setLista([])), [])
   useEffect(() => { if (admin) carregar() }, [admin, carregar])
 
@@ -228,12 +232,42 @@ function Usuarios({ conta, eu, admin, avisar }) {
     }
   }
 
+  useEffect(() => {
+    if (!admin) return undefined
+    let valido = true
+    api.get('/api/estado').then((estado) => {
+      if (valido) setWorkspaces(estado.clientes || [])
+    }).catch(() => {})
+    return () => { valido = false }
+  }, [admin])
+
+  useEffect(() => {
+    if (!admin || !selecionado) { setPolitica(null); return undefined }
+    let valido = true
+    api.get('/api/usuarios/workspaces?usuario=' + encodeURIComponent(selecionado))
+      .then((p) => { if (valido) setPolitica(p) })
+      .catch((erro) => { if (valido) { setPolitica(null); avisar(erro.message, true) } })
+    return () => { valido = false }
+  }, [admin, selecionado]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function salvarAcessos(e) {
+    e.preventDefault()
+    setSalvandoAcesso(true)
+    try {
+      const atualizado = await api.post('/api/usuarios/workspaces', politica)
+      setPolitica(atualizado)
+      avisar('Permissões de acesso aos workspaces atualizadas.')
+    } catch (erro) {
+      avisar(erro.message, true)
+    } finally { setSalvandoAcesso(false) }
+  }
+
   if (!admin) {
     return <Cartao titulo="Usuários da empresa"><p className="text-sm text-apoio">Você entrou como {PERFIS[eu.perfil]?.toLowerCase()}. Só o administrador vê e cadastra usuários.</p></Cartao>
   }
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
-      <Cartao titulo={`Usuários de ${conta?.nome || 'sua empresa'}`} descricao="Todos enxergam os workspaces da empresa. O perfil define o que cada um pode fazer.">
+      <Cartao titulo={`Usuários de ${conta?.nome || 'sua empresa'}`} descricao="Administradores têm acesso integral; os demais usuários podem ter acesso restrito a clientes específicos.">
         {!lista ? <p className="text-sm text-apoio">Carregando…</p> : (
           <ul className="grid gap-2">
             {lista.map((u) => (
@@ -247,6 +281,44 @@ function Usuarios({ conta, eu, admin, avisar }) {
             ))}
           </ul>
         )}
+        <div className="grid gap-3 border-t border-borda pt-4">
+          <label className="grid gap-1.5 text-sm font-medium">Gerenciar acesso por usuário
+            <select className={campo} value={selecionado} onChange={(e) => setSelecionado(e.target.value)}>
+              <option value="">Selecione um usuário</option>
+              {(lista || []).map((u) => <option key={u.usuario} value={u.usuario}>{u.nome} · {u.usuario}</option>)}
+            </select>
+          </label>
+          {politica && (
+            <form className="grid gap-3" onSubmit={salvarAcessos}>
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={politica.restrito}
+                  onChange={(e) => setPolitica({ ...politica, restrito: e.target.checked })} />
+                Restringir acesso aos workspaces selecionados
+              </label>
+              {politica.restrito && (
+                <div className="grid gap-2 rounded-xl border border-borda p-3">
+                  {workspaces.length === 0 && <p className="text-sm text-apoio">Nenhum workspace disponível.</p>}
+                  {workspaces.map((w) => (
+                    <label key={w.id} className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={politica.workspaces.includes(w.id)}
+                        onChange={(e) => setPolitica({
+                          ...politica,
+                          workspaces: e.target.checked
+                            ? [...politica.workspaces, w.id]
+                            : politica.workspaces.filter((id) => id !== w.id),
+                        })} />
+                      {w.nome}
+                    </label>
+                  ))}
+                  <p className="text-xs text-apoio">Sem workspaces selecionados, o usuário não poderá consultar clientes.</p>
+                </div>
+              )}
+              <button className={botao} type="submit" disabled={salvandoAcesso}>
+                {salvandoAcesso ? 'Salvando…' : 'Salvar permissões'}
+              </button>
+            </form>
+          )}
+        </div>
         <ul className="grid gap-1 border-t border-borda pt-3 text-xs text-apoio">
           <li><b className="text-noite">Operador:</b> envia documentos e consulta.</li>
           <li><b className="text-noite">Revisor:</b> também decide dúvidas e divergências e pode ver dados protegidos (com motivo).</li>
