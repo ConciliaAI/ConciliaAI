@@ -80,6 +80,7 @@ def registrar_middleware_isolamento(app: FastAPI) -> None:
             caminho.startswith("/api/")
             and caminho not in PUBLICAS
             and not caminho.startswith("/api/erp/v1/")
+            and not caminho.startswith("/api/webhooks")
         ):
             negado = await run_in_threadpool(_resolver_acesso, request, caminho)
             if negado:
