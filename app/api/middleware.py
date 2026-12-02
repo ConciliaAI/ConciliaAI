@@ -11,6 +11,7 @@ from .. import auth, db
 from ..core.errors import ErrorCode
 from ..services.common import workspace_da_conta
 from .error_handlers import error_payload, obter_ou_gerar_request_id
+from .rate_limit import consumir_limite
 
 PUBLICAS = {"/api/login", "/api/estado", "/api/sair", "/api/contas"}
 
@@ -64,6 +65,17 @@ def registrar_middleware_isolamento(app: FastAPI) -> None:
     async def exigir_login(request: Request, chamar):
         rid = obter_ou_gerar_request_id(request)
         caminho = request.scope["path"]  # o mesmo texto, já decodificado, que escolhe a rota
+
+        espera = await run_in_threadpool(consumir_limite, request)
+        if espera is not None:
+            return JSONResponse(
+                error_payload(
+                    "Limite de requisições excedido. Aguarde antes de tentar novamente.",
+                    ErrorCode.AUTH_RATE_LIMITED,
+                ),
+                status_code=429,
+                headers={"Retry-After": str(espera), "X-Request-Id": rid},
+            )
         if (
             caminho.startswith("/api/")
             and caminho not in PUBLICAS
