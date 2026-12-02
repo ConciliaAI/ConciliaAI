@@ -5,11 +5,15 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ... import auth, config
-from ...services import auth_service
+from ...services import auth_service, convites_service
 from ...services.workspace_acl import consultar_politica, atualizar_politica
 from ..dependencies import exigir_operacao
 from ..schemas.auth import (
     CriarContaRequest,
+    CriarConviteRequest,
+    AtivarConviteRequest,
+    RevogarConviteRequest,
+    AlterarPerfilRequest,
     AlterarWorkspacesUsuarioRequest,
     CriarUsuarioRequest,
     LoginRequest,
@@ -44,7 +48,48 @@ def usuarios_da_conta(u: dict = Depends(exigir_operacao("usuarios.listar"))):
 @router.post("/api/usuarios", response_model=UsuarioPublicoResponse)
 def cadastrar_usuario(corpo: CriarUsuarioRequest, u: dict = Depends(exigir_operacao("usuarios.criar"))):
     """O administrador da conta cadastra outra pessoa da empresa."""
+    if config.PRODUCAO:
+        from ...core.errors import AuthorizationError
+        raise AuthorizationError("Em produção, cadastre pessoas por convite seguro.")
     return auth_service.cadastrar_usuario(u["conta_id"], corpo.model_dump(exclude_unset=True))
+
+
+@router.post("/api/convites/criar")
+def criar_convite(corpo: CriarConviteRequest,
+                  u: dict = Depends(exigir_operacao("usuarios.convites.criar"))):
+    """Gera token único, visível apenas nesta resposta (copie o link)."""
+    return convites_service.criar_convite(u, corpo.model_dump())
+
+
+@router.get("/api/convites")
+def listar_convites(u: dict = Depends(exigir_operacao("usuarios.convites.listar"))):
+    return convites_service.listar_convites(u["conta_id"])
+
+
+@router.post("/api/convites/revogar")
+def revogar_convite(corpo: RevogarConviteRequest,
+                    u: dict = Depends(exigir_operacao("usuarios.convites.revogar"))):
+    convites_service.revogar_convite(u, corpo.usuario)
+    return {"ok": True}
+
+
+@router.get("/api/convites/validar")
+def validar_convite(token: str):
+    return convites_service.consultar_convite(token)
+
+
+@router.post("/api/convites/ativar")
+def ativar_convite(corpo: AtivarConviteRequest):
+    """Não faz login automaticamente: a pessoa define senha e depois entra."""
+    return convites_service.ativar_convite(corpo.token, corpo.senha)
+
+
+@router.post("/api/usuarios/perfil")
+def alterar_perfil(corpo: AlterarPerfilRequest,
+                   u: dict = Depends(exigir_operacao("usuarios.perfil.alterar"))):
+    return convites_service.alterar_perfil(
+        u, corpo.usuario, corpo.perfil, corpo.senha_admin
+    )
 
 
 @router.get("/api/sessao/status")
