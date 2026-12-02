@@ -52,6 +52,10 @@ class CriarConviteRequest(BaseRequest):
     workspaces: list[str] = Field(default_factory=list)
 
 
+class ValidarConviteRequest(BaseRequest):
+    token: str
+
+
 class AtivarConviteRequest(BaseRequest):
     token: str
     senha: str
