@@ -49,9 +49,11 @@ Para mexer nas telas com recarga automática, ou testar o scanner no celular (a 
 | Relatórios | Notas conferidas no mês (gráfico por situação), divergências por regra e as planilhas para baixar em CSV |
 | XML fiscais | NF-e, NFC-e e CT-e importados: filtro por modelo e detalhes com emitente, destinatário, itens, tributos e validação |
 | Scanner | "Escanear agora" no dashboard abre a câmera (traseira ou frontal), mostra a prévia e envia a foto para a leitura |
-| Configurações | Abas: geral (IA, limite de confiança, tolerância e regras), dados protegidos, tipos de documento, usuários da empresa, integração com ERP e acerto da IA |
+| Configurações | Abas: geral (IA, limite de confiança, tolerância e regras), dados protegidos, tipos de documento, usuários e convites de 24h com privilégios por perfil/workspace, integração com ERP e acerto da IA |
 | Ajuda | O caminho de um documento, o que a Concilia faz e perguntas frequentes |
 | Criar conta e workspaces | Cadastro da empresa no login; seletor de cliente na barra do topo e "Novo workspace" |
+
+**SEG.04 — Gestão segura de usuários:** em produção, um administrador abre **Configurações → Usuários → Convidar pessoa**, escolhe `operador` ou `revisor` e os workspaces permitidos, gera um link de uso único válido por 24 horas e o compartilha por canal confiável. O convidado define uma senha própria de no mínimo 12 caracteres. Mudanças posteriores de perfil exigem a senha do administrador, encerram as sessões antigas do usuário e são auditadas. O cadastro direto de novos usuários com senha escolhida pelo administrador está disponível apenas para desenvolvimento/testes, não em produção.
 
 Todas as telas estão no front novo; a pasta `web/` guarda a versão anterior, usada só quando o computador não tem Node. A interface escala junto com a largura e a altura da janela, mantendo as proporções do Figma (1440 px). Listas longas (fila de revisão, tabela de documentos) rolam por dentro e a tabela mostra 100 documentos por vez, pensando no limite de 100 mil documentos por conta.
 
