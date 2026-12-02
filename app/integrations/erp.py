@@ -235,7 +235,7 @@ async def receber_documentos(
                 """UPDATE integracao_requisicoes
                    SET lease_expires_at=?, heartbeat_em=?, atualizada_em=?
                    WHERE integracao_id=? AND chave=? AND tentativa_id=?
-                     AND status='processando' AND envio_id IS NULL
+                     AND status='processando'
                      AND lease_expires_at>?""",
                 (instante + LEASE_SEGUNDOS, instante, db.agora(),
                  integracao["id"], idempotency_key, tentativa_id, instante),
