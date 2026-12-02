@@ -6,7 +6,7 @@ Branch de trabalho: `feature/seguranca-e-engenharia-de-dados`, originada da `dev
 |---|---|---|
 | SEG.01 — credenciais demonstrativas em produção | Implementado | `tests/test_seg01.py` |
 | SEG.03a — cookies Secure e proteção por origem | Implementado, aguardando homologação | `tests/test_seg03.py` |
-| SEG.03b — renovação de sessão e revogação ampliada | Pendente | Testes futuros |
+| SEG.03b — renovação de sessão e revogação ampliada | Renovação com rotação de SID implementada; revogação de todas as sessões pendente | `tests/test_seg03_renovacao.py` |
 | SEG.02 — matriz RBAC / operações e workspace | Pendente | Testes futuros |
 | SEG.04 — cadastros, convites e escalonamento de perfil | Pendente | Testes futuros |
 | DADOS.01 — rastreabilidade e preservação de originais | A auditar | Testes futuros |
@@ -44,4 +44,20 @@ Esta etapa implementa uma primeira camada de proteção contra CSRF usando Origi
 ```bat
 .\.venv\Scripts\python.exe -m pytest -q tests/test_seg01.py tests/test_seg03.py tests/test_acesso_livre.py
 .\.venv\Scripts\python.exe -m pytest -q tests
+```
+
+
+## SEG.03b — Renovação explícita de sessão
+
+- A rota `POST /api/sessao/renovar` renova a sessão **somente quando o cookie ainda é válido**.
+- O SID anterior é persistido em `sessoes_encerradas`, dentro de uma transação. Uma segunda renovação concorrente usando o SID antigo recebe `401`.
+- A sessão nova recupera nome e perfil atuais do banco, em vez de repetir dados antigos do cookie.
+- Em produção, aplica-se também a proteção CSRF por `Origin`/`Referer` e o cookie recebe `Secure`.
+- O frontend ainda **não realiza a renovação automaticamente**. A rota é explícita e pode ser acionada pelo cliente futuramente. Sessões normais continuam com duração de 12 horas; o logout atual já revoga o SID.
+- A revogação de **todas** as sessões de um usuário, atualização automática de perfil em sessões antigas, renovação programada do frontend e testes adicionais de implantação serão tratados antes de encerrar o SEG.03.
+
+### Testes de renovação
+
+```bat
+.\.venv\Scripts\python.exe -m pytest -q tests/test_seg03_renovacao.py tests/test_seg03.py tests/test_seg01.py
 ```
