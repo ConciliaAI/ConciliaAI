@@ -47,7 +47,7 @@ def test_convite_ativa_apenas_uma_vez_e_isola_ws(monkeypatch):
         assert token not in str(db.q("SELECT * FROM convites_usuarios"))
         assert admin.get("/api/convites").status_code == 200
         with TestClient(app) as anonimo:
-            metadados = anonimo.get("/api/convites/validar", params={"token": token})
+            metadados = anonimo.post("/api/convites/validar", json={"token": token})
             assert metadados.status_code == 200
             assert "token" not in metadados.json()
             ativar = anonimo.post("/api/convites/ativar", json={
@@ -57,7 +57,7 @@ def test_convite_ativa_apenas_uma_vez_e_isola_ws(monkeypatch):
             assert anonimo.post("/api/convites/ativar", json={
                 "token": token, "senha": "minha-senha-segura-123"
             }).status_code == 400
-            assert anonimo.get("/api/convites/validar", params={"token": token}).status_code == 400
+            assert anonimo.post("/api/convites/validar", json={"token": token}).status_code == 400
             usuario = criado.json()["usuario"]
             assert anonimo.post("/api/login", json={
                 "usuario": usuario, "senha": "minha-senha-segura-123"
