@@ -47,14 +47,14 @@ def exigir_operacao(nome: str):
         raise ValueError(f"Operação RBAC não cadastrada: {nome}")
 
     def dependencia(request: Request) -> dict:
-        from ..core.errors import NotFoundError
+        from ..core.errors import ResourceNotFoundError
         from ..services.common import workspace_da_conta
 
         u = usuario_autenticado(request)
         validar_operacao(u.get("perfil"), nome)
         ws = request.path_params.get("ws")
         if ws is not None and not workspace_da_conta(ws, u["conta_id"]):
-            raise NotFoundError("Não encontrado.")
+            raise ResourceNotFoundError("Não encontrado.")
         return u
 
     return dependencia
