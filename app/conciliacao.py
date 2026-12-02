@@ -20,6 +20,8 @@ from .domain.conciliacao import (
     palavras_servico as _palavras,
 )
 from .domain.estados import resolver_status_divergencia
+from .domain.monetario import texto_dinheiro
+from .services import canonico_service
 from .fiscal import TIPO_ADITIVO, TIPO_CONTRATO, TIPO_NOTA, brl, fmt_cnpj, fmt_data
 
 
@@ -66,7 +68,10 @@ def salvar_nota(ws: str, n: dict, origem: str, envio_id: int | None, doc_id: int
               "chave": n.get("chave"), "data_emissao": n.get("data_emissao"), "competencia": n.get("competencia"),
               "nome_prestador": n.get("nome_prestador"), "cnpj_tomador": fiscal.so_digitos(n.get("cnpj_tomador")) or None,
               "descricao": n.get("descricao"), "codigo_servico": n.get("codigo_servico"), "valor": n.get("valor"),
-              "valor_liquido": n.get("valor_liquido"), "contrato_ref": n.get("contrato_ref"), "formato": n.get("formato")}
+              "valor_liquido": n.get("valor_liquido"),
+              "valor_decimal": texto_dinheiro(n.get("valor")),
+              "valor_liquido_decimal": texto_dinheiro(n.get("valor_liquido")),
+              "contrato_ref": n.get("contrato_ref"), "formato": n.get("formato")}
     campos = originais.campos_visiveis(campos)
     if atual:
         if atual["origem"] == "xml" and origem == "pdf":
@@ -82,12 +87,15 @@ def salvar_nota(ws: str, n: dict, origem: str, envio_id: int | None, doc_id: int
             originais.atualizar("notas", atual["id"], {"xml": xml}, sets)
         else:
             db.x(f"UPDATE notas SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), atual["id"]))
+        canonico_service.registrar(ws, "notas", atual["id"], campos)
         return atual["id"], False
     campos.update({"ws": ws, "origem": origem, "envio_id": envio_id, "doc_id": doc_id,
                    "status": "pendente", "criado_em": db.agora()})
     if xml:
-        return originais.inserir("notas", campos, {"xml": xml}), True
-    nid = db.x(f"INSERT INTO notas({', '.join(campos)}) VALUES({', '.join('?' * len(campos))})", tuple(campos.values()))
+        nid = originais.inserir("notas", campos, {"xml": xml})
+    else:
+        nid = db.x(f"INSERT INTO notas({', '.join(campos)}) VALUES({', '.join('?' * len(campos))})", tuple(campos.values()))
+    canonico_service.registrar(ws, "notas", nid, campos)
     return nid, True
 
 
@@ -104,15 +112,20 @@ def salvar_contrato(ws: str, c: dict, doc_id: int | None, envio_id: int | None) 
     campos = {"fornecedor_id": fid, "cnpj_prestador": cnpj, "numero": c.get("numero"),
               "nome_prestador": c.get("nome_prestador"), "cnpj_tomador": fiscal.so_digitos(c.get("cnpj_tomador")) or None,
               "objeto": c.get("objeto"), "valor_mensal": c.get("valor_mensal"), "valor_total": c.get("valor_total"),
+              "valor_mensal_decimal": texto_dinheiro(c.get("valor_mensal")),
+              "valor_total_decimal": texto_dinheiro(c.get("valor_total")),
               "vigencia_inicio": c.get("vigencia_inicio"), "vigencia_fim": c.get("vigencia_fim"),
               "doc_id": doc_id, "envio_id": envio_id}
     campos = originais.campos_visiveis(campos)
     if atual:
         sets = {k: v for k, v in campos.items() if v not in (None, "")}
         db.x(f"UPDATE contratos SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), atual["id"]))
+        canonico_service.registrar(ws, "contratos", atual["id"], campos)
         return atual["id"]
     campos.update({"ws": ws, "criado_em": db.agora()})
-    return db.x(f"INSERT INTO contratos({', '.join(campos)}) VALUES({', '.join('?' * len(campos))})", tuple(campos.values()))
+    cid = db.x(f"INSERT INTO contratos({', '.join(campos)}) VALUES({', '.join('?' * len(campos))})", tuple(campos.values()))
+    canonico_service.registrar(ws, "contratos", cid, campos)
+    return cid
 
 
 def salvar_aditivo(ws: str, a: dict, doc_id: int | None, envio_id: int | None) -> int | None:
@@ -122,14 +135,19 @@ def salvar_aditivo(ws: str, a: dict, doc_id: int | None, envio_id: int | None) -
                  (ws, a.get("numero"), a.get("contrato_ref")), um=True)
     campos = {"numero": a.get("numero"), "contrato_ref": a.get("contrato_ref"),
               "cnpj_prestador": fiscal.so_digitos(a.get("cnpj_prestador")) or None,
-              "valor_adicional": a.get("valor_adicional"), "vigencia_inicio": a.get("vigencia_inicio"),
+              "valor_adicional": a.get("valor_adicional"),
+              "valor_adicional_decimal": texto_dinheiro(a.get("valor_adicional")),
+              "vigencia_inicio": a.get("vigencia_inicio"),
               "vigencia_fim": a.get("vigencia_fim"), "doc_id": doc_id, "envio_id": envio_id}
     if atual:
         sets = {k: v for k, v in campos.items() if v not in (None, "")}
         db.x(f"UPDATE aditivos SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), atual["id"]))
+        canonico_service.registrar(ws, "aditivos", atual["id"], campos)
         return atual["id"]
     campos.update({"ws": ws, "criado_em": db.agora()})
-    return db.x(f"INSERT INTO aditivos({', '.join(campos)}) VALUES({', '.join('?' * len(campos))})", tuple(campos.values()))
+    aid = db.x(f"INSERT INTO aditivos({', '.join(campos)}) VALUES({', '.join('?' * len(campos))})", tuple(campos.values()))
+    canonico_service.registrar(ws, "aditivos", aid, campos)
+    return aid
 
 
 # ----------------------------------------------------- documentos já separados
