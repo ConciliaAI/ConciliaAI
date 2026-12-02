@@ -9,7 +9,8 @@ const RETENTAR = 60000
 export function criarGerenciadorSessao({ aoExpirar, cliente = api, ambiente = globalThis } = {}) {
   const janela = ambiente.window || ambiente
   const documento = ambiente.document
-  const storage = janela.localStorage
+  let storage = null
+  try { storage = janela.localStorage } catch { /* modo privado / sem permissão */ }
   const canal = janela.BroadcastChannel ? new janela.BroadcastChannel(NOME_CANAL) : null
   let ativo = false
   let encerrado = false
