@@ -12,7 +12,7 @@ from . import analise, conciliacao, config, danfe, db, fiscal, ocr, originais, p
 from .domain.documentos import TIPO_COMPATIVEL, identificar_subtipo, verificar_integridade as integridade
 from .domain.estados import pode_retomar_envio
 from . import arquivos as armazenamento
-from .services import integridade_service
+from .services import integridade_service, canonico_service
 from .config import ENVIOS, PAGINAS
 
 EXTS = (".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp")
@@ -51,6 +51,8 @@ def importar_xml(eid: int, ws: str, caminho: Path, nome: str) -> bool:
             "criado_em": db.agora(),
         }, {"dados": json.dumps(fiscal_dados, ensure_ascii=False)},
             {"dados": json.dumps(visivel, ensure_ascii=False)}, ignorar=True)
+        if novo:
+            canonico_service.registrar(ws, "documentos_fiscais", novo, visivel, sha256=sha)
         if not novo:
             original = db.q("SELECT id, envio_id FROM documentos_fiscais WHERE ws=? AND sha256=?",
                             (ws, sha), um=True)
