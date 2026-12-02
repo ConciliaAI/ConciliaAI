@@ -23,7 +23,7 @@ As alterações permanecem na branch `feature/seguranca-e-engenharia-de-dados`, 
 
 ## Engenharia de Dados — DADOS.01 a DADOS.03 (primeira implementação)
 
-Implementadas em conjunto nesta branch, **ainda aguardando execução dos novos testes no ambiente local**:
+Implementadas em conjunto nesta branch. **Validação automatizada local aprovada em 02/12/2026**, conforme resultados enviados pelo desenvolvedor: 39 testes direcionados aprovados, 465 testes Python aprovados (1 ignorado, 1 aviso de depreciação de `fitz`), 6 testes JavaScript aprovados e build de produção Vite concluído sem erros. Ainda pendentes: revisão por outro integrante da equipe, homologação de cenários reais, verificação das migrações em PostgreSQL e merge autorizado para `develop`.
 
 | Etapa | Implementação | Compatibilidade e limite atual |
 |---|---|---|
@@ -31,7 +31,7 @@ Implementadas em conjunto nesta branch, **ainda aguardando execução dos novos 
 | **DADOS.02 — Modelo fiscal canônico** | Nova representação `v1.0` para NFS-e, NF-e 55, NFC-e 65, CT-e 57, contratos e aditivos, com campos comuns, proveniência disponível, valores textuais e hash de origem quando conhecido. Persistida em `registros_canonicos`. | Somente novos registros entram automaticamente; parsers, tabelas originais e APIs existentes permanecem. A proveniência ainda depende do nível de detalhe fornecido por cada parser. |
 | **DADOS.03 — Decimal** | Conciliação usa `Decimal`, arredondamento `ROUND_HALF_UP` por centavo, e novos registros monetários ganham colunas textuais `*_decimal`. | As colunas legadas `REAL` e os retornos JSON numéricos continuam por compatibilidade. Não houve conversão em massa de dados históricos; precisão anterior não pode ser reconstruída sem a fonte. |
 
-**Teste das três fases em conjunto (Windows, raiz do projeto):**
+**Reproduzir os testes aprovados (Windows, raiz do projeto):**
 ```bat
 git pull --ff-only origin feature/seguranca-e-engenharia-de-dados
 .\\.venv\\Scripts\\python.exe -m pytest -q tests/test_dados_01_02_03.py tests/test_conciliacao.py tests/test_parsers_fiscais.py tests/test_arquivos.py
