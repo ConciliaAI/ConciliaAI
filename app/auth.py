@@ -201,6 +201,43 @@ def entrar(usuario, senha) -> tuple[str, dict]:
     return sessao_para(publico), publico
 
 
+def renovar_sessao(request: Request) -> str:
+    """Rotaciona a sessão: invalida atomicamente o SID antigo e cria outro.
+
+    Evita que duas renovações concorrentes reaproveitem o mesmo token.
+    A sessão nova tem duração fixa de DURACAO, contada da renovação.
+    """
+    token = request.cookies.get(COOKIE)
+    dados = _ler(token) if token else None
+    if not dados or not dados.get("sid") or not dados.get("usuario"):
+        raise AuthenticationError(
+            "Sessão inválida ou expirada. Entre novamente.",
+            code=ErrorCode.AUTH_REQUIRED,
+        )
+    if config.PRODUCAO and conta_do_usuario(dados["usuario"]) == CONTA_DEMO:
+        raise AuthenticationError("Sessão demonstrativa não permitida.", code=ErrorCode.AUTH_REQUIRED)
+    # Conservar dados atuais da pessoa no banco, em vez de reemitir perfis
+    # antigos que possam ter permanecido no cookie.
+    atual = db.q(
+        "SELECT usuario, nome, perfil FROM usuarios WHERE usuario=?",
+        (dados["usuario"],), um=True,
+    )
+    if not atual:
+        raise AuthenticationError("Usuário não encontrado.", code=ErrorCode.AUTH_REQUIRED)
+
+    def rotacionar(conn):
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO sessoes_encerradas(sid, exp)
+               VALUES(?,?)""",
+            (dados["sid"], dados["exp"]),
+        )
+        if cur.rowcount != 1:
+            raise AuthenticationError("Sessão já renovada ou encerrada.", code=ErrorCode.AUTH_REQUIRED)
+        return sessao_para(dict(atual))
+
+    return db.transacao(rotacionar)
+
+
 def sair(request: Request):
     """Encerra a sessão do cookie: o token deixa de valer mesmo que alguém tenha copiado."""
     token = request.cookies.get(COOKIE)
