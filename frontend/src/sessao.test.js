@@ -143,3 +143,20 @@ test('falha temporária não produz loop nem logout automático', async () => {
     g.parar()
   } finally { ctx.restaurar() }
 })
+
+test('logout recebido de outra aba interrompe o gerenciador', async () => {
+  const ctx = contexto()
+  try {
+    let saiu = 0
+    const g = criarGerenciadorSessao({
+      ambiente: ctx.ambiente, cliente: clienteFalso(ctx),
+      aoExpirar: () => { saiu += 1 },
+    })
+    g.iniciar(); await g.verificar()
+    const storage = ctx.listeners.get('storage')
+    storage({ key: 'concilia:sessao:sinal',
+      newValue: JSON.stringify({ tipo: 'sair', id: 'outra-aba' }) })
+    assert.equal(saiu, 1)
+    assert.equal(ctx.timers.size, 0)
+  } finally { ctx.restaurar() }
+})
