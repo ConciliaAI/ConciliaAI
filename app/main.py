@@ -21,6 +21,7 @@ from .api.routers.revisao import router as revisao_router
 from .api.routers.workspaces import router as workspaces_router
 from .integrations.admin import router as integracoes_router
 from .integrations.erp import router as erp_router
+from .integrations.webhooks import router as webhooks_router, iniciar_worker as iniciar_webhooks, encerrar_worker as encerrar_webhooks
 from .services import documento_service, relatorio_service, revisao_service
 from .services.common import workspace_da_conta
 from .services.runtime import encerrar_trabalhador, iniciar_trabalhador, trabalhador
@@ -41,9 +42,11 @@ async def vida(application: FastAPI):
     seed.semear()
     auth.criar_usuarios_padrao()
     iniciar_trabalhador()
+    iniciar_webhooks()
     try:
         yield
     finally:
+        encerrar_webhooks()
         encerrar_trabalhador()
         armazenamento.aguardar()
 
@@ -65,6 +68,7 @@ def create_app() -> FastAPI:
         avaliacao_router,
         integracoes_router,
         erp_router,
+        webhooks_router,
     ):
         application.include_router(router)
 
