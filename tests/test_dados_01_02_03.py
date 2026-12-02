@@ -132,3 +132,18 @@ def test_dados03_regra_exata_respeita_um_centavo():
     nota["valor_decimal"] = "100.00"
     achados, _, _ = avaliar_nota(nota, [contrato], [], [nota], 0)
     assert achados == []
+
+
+def test_dados03_nfse_preserva_centavos_direto_do_xml():
+    from tests.test_conciliacao import NOTA_NACIONAL
+    original = NOTA_NACIONAL.replace(b"4000.00", b"4000.015")
+    nota = fiscal.ler_nfse_xml(original)
+    assert nota["valor_decimal"] == "4000.02"
+    assert nota["valor_liquido_decimal"] == "4000.02"
+    ws = _ws()
+    nid, _ = conciliacao.salvar_nota(ws, nota, "xml", None, xml=original.decode())
+    gravada = db.q("SELECT valor_decimal,valor_liquido_decimal FROM notas WHERE id=?",
+                   (nid,), um=True)
+    assert gravada["valor_decimal"] == "4000.02"
+    assert gravada["valor_liquido_decimal"] == "4000.02"
+    assert canonico_service.consultar(ws, "notas", nid)["valores"]["total"] == "4000.02"
