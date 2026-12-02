@@ -12,6 +12,7 @@ from ..schemas.auth import (
     CriarContaRequest,
     CriarConviteRequest,
     AtivarConviteRequest,
+    ValidarConviteRequest,
     RevogarConviteRequest,
     AlterarPerfilRequest,
     AlterarWorkspacesUsuarioRequest,
@@ -73,9 +74,9 @@ def revogar_convite(corpo: RevogarConviteRequest,
     return {"ok": True}
 
 
-@router.get("/api/convites/validar")
-def validar_convite(token: str):
-    return convites_service.consultar_convite(token)
+@router.post("/api/convites/validar")
+def validar_convite(corpo: ValidarConviteRequest):
+    return convites_service.consultar_convite(corpo.token)
 
 
 @router.post("/api/convites/ativar")
