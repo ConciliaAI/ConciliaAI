@@ -20,7 +20,8 @@ import io
 import re
 import secrets
 
-from .analise import chave_nome, norm
+from .core.errors import ConciliaError, ErrorCode
+from .domain.shared import chave_nome, cpf_valido, normalizar_texto as norm
 
 MIN_TEXTO = 25          # letras e números lidos na página; com menos, não dá para saber o que há nela
 MIN_SCORE = 0.6         # linha de OCR lida com menos certeza que isto não entra na imagem
@@ -28,8 +29,11 @@ MAX_LADO = 1568
 RE_CODIGO = re.compile(r"\[[A-Z]+_[0-9A-F]{8}\]")
 
 
-class FalhaProtecao(RuntimeError):
+class FalhaProtecao(ConciliaError, RuntimeError):
     """A página ou o documento não pode ser enviado à IA. A mensagem nunca traz o dado encontrado."""
+
+    default_code = ErrorCode.PROTECTION_FAILED
+    default_status_code = 422
 
 
 # ------------------------------------------------------------------ padrões
@@ -93,17 +97,6 @@ _TITULOS = {"contrato", "prestacao", "servico", "servicos", "nota", "fiscal", "c
             "colaboradora", "representante", "legal", "testemunha", "testemunhas", "nome", "pessoa", "fisica", "objeto",
             "identificacao", "assinatura", "qualificacao", "partes", "senhor", "senhora", "sr", "sra"}
 _LIGACOES = {"de", "da", "do", "das", "dos", "e"}
-
-
-def cpf_valido(s: str) -> bool:
-    d = re.sub(r"\D", "", s)
-    if len(d) != 11 or len(set(d)) == 1:
-        return False
-    for n in (9, 10):
-        dv = sum(int(x) * (n + 1 - i) for i, x in enumerate(d[:n])) * 10 % 11 % 10
-        if dv != int(d[n]):
-            return False
-    return True
 
 
 def _dobrar(texto: str) -> str:

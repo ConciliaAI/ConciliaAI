@@ -13,6 +13,8 @@ No banco os arquivos são guardados pela chave relativa à pasta de dados ("pagi
 em qualquer computador. Caminhos absolutos antigos ("C:/.../dados/paginas/12_0001.png") também funcionam.
 """
 import logging
+import os
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,6 +30,8 @@ _fila = ThreadPoolExecutor(max_workers=2, thread_name_prefix="storage")
 _bucket_pronto = threading.Event()
 _pendentes = set()
 _trava = threading.Lock()
+_http_cliente = None
+_http_trava = threading.Lock()
 
 
 def ativo() -> bool:
@@ -56,12 +60,31 @@ def _contexto(caminho) -> str:
     return f"arquivo:{chave(caminho) or Path(str(caminho)).name}"
 
 
+def _gravar_atomico(destino: Path, conteudo: bytes) -> None:
+    """Grava usando arquivo temporário único no mesmo diretório antes do replace atômico."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_nome = tempfile.mkstemp(
+        dir=destino.parent,
+        prefix=f".{destino.name}.",
+        suffix=".tmp",
+    )
+    temporario = Path(tmp_nome)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(conteudo)
+        os.replace(temporario, destino)
+    except BaseException:
+        try:
+            temporario.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def gravar(caminho, conteudo: bytes):
     """Grava criptografado. A troca é feita de uma vez: uma queda no meio não deixa o arquivo pela metade."""
     destino = Path(caminho)
-    temporario = destino.with_name(destino.name + ".parcial")
-    temporario.write_bytes(cofre.cifrar(conteudo, _contexto(destino)))
-    temporario.replace(destino)
+    _gravar_atomico(destino, cofre.cifrar(conteudo, _contexto(destino)))
 
 
 def ler(caminho) -> bytes | None:
@@ -81,11 +104,20 @@ def _cabecalhos(extra=None):
     return {**h, **(extra or {})}
 
 
+def _cliente_http():
+    global _http_cliente
+    if _http_cliente is None:
+        with _http_trava:
+            if _http_cliente is None:
+                import httpx
+                _http_cliente = httpx.Client(timeout=60)
+    return _http_cliente
+
+
 def _requisicao(metodo, caminho, **kw):
     """Ponto único de rede (os testes trocam esta função por um Storage em memória)."""
-    import httpx
     url = f"{config.SUPABASE_URL.rstrip('/')}/storage/v1/{caminho}"
-    return httpx.request(metodo, url, headers=_cabecalhos(kw.pop("headers", None)), timeout=60, **kw)
+    return _cliente_http().request(metodo, url, headers=_cabecalhos(kw.pop("headers", None)), **kw)
 
 
 def _objeto(k):
@@ -130,10 +162,14 @@ def enviar(caminho, esperar=False):
     if local.stat().st_size > LIMITE_BYTES:
         log.info("%s passa de %s MB: fica só no disco.", k, config.STORAGE_LIMITE_MB)
         return
+    def _concluida(t):
+        with _trava:
+            _pendentes.discard(t)
+
     tarefa = _fila.submit(_subir, local, k)
     with _trava:
         _pendentes.add(tarefa)
-    tarefa.add_done_callback(lambda t: _pendentes.discard(t))
+    tarefa.add_done_callback(_concluida)
     if esperar:
         tarefa.result()
 
@@ -155,10 +191,7 @@ def local(caminho) -> Path | None:
         return None
     if r.status_code != 200:
         return None
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    temporario = destino.with_suffix(destino.suffix + ".parcial")
-    temporario.write_bytes(r.content)
-    temporario.replace(destino)
+    _gravar_atomico(destino, r.content)
     return destino
 
 

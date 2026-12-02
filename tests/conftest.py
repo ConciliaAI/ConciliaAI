@@ -44,3 +44,15 @@ def pytest_sessionfinish(session, exitstatus):
         from app import db
         with db._lock:
             db._con.execute(f"DROP SCHEMA IF EXISTS {os.environ['CONCILIA_PG_ESQUEMA']} CASCADE")
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def limpar_contadores_rate_limit_entre_testes():
+    """Cada teste começa sem contadores compartilhados de rate limiting."""
+    from app import db
+
+    db.x("DELETE FROM api_rate_limits")
+    yield

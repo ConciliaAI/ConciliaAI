@@ -17,14 +17,19 @@ from functools import lru_cache
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from .core.errors import ErrorCode, InfrastructureError
+
 VARIAVEL = "CONCILIA_CHAVE_DADOS"
 MAGICO = b"CONCILIA\x01"  # começo de todo conteúdo criptografado; o último byte é a versão do formato
 _ID, _NONCE = 8, 12
 _CABECALHO = len(MAGICO) + _ID + _NONCE
 
 
-class ErroCofre(RuntimeError):
+class ErroCofre(InfrastructureError):
     """Chave ausente ou errada, ou conteúdo alterado. A mensagem nunca traz o dado nem a chave."""
+
+    default_code = ErrorCode.VAULT_ERROR
+    default_status_code = 500
 
 
 def nova_chave() -> str:

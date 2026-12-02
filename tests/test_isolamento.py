@@ -59,9 +59,13 @@ def vitima():
                                                    "tipo": "nfe", "criado_em": agora}, {"dados": dados}, {"dados": dados})
     iid = db.x("""INSERT INTO integracoes(nome, ws, token_hash, token_prefix, criada_em) VALUES(?,?,?,'prefixo',?)""",
                (marca, ws, secrets.token_hex(32), agora))
+    wid = db.x("""INSERT INTO webhook_destinos
+                  (ws,nome,url,eventos,segredo_nonce,segredo_cifrado,ativo,criado_em,atualizado_em)
+                  VALUES(?,?,?,?,?,?,1,?,?)""",
+               (ws, marca, "https://webhook.invalid/", "[]", "", "segredo-ficticio", agora, agora))
     return {"ws": ws, "login": login, "marca": marca, "ids": {
         "envios": eid, "paginas": pid, "docs": did, "notas": nid, "divergencias": div, "documentos-fiscais": fid,
-        "integracoes": iid}}
+        "integracoes": iid, "webhooks": wid}}
 
 
 @pytest.fixture(scope="module")
@@ -70,7 +74,7 @@ def fora():
 
 
 TABELAS = ("workspaces", "envios", "paginas", "docs", "notas", "divergencias", "documentos_fiscais", "integracoes",
-           "integracao_eventos", "integracao_requisicoes", "acessos", "avisos", "trilha", "config", "tipos",
+           "integracao_eventos", "integracao_requisicoes", "webhook_destinos", "webhook_entregas", "acessos", "avisos", "trilha", "config", "tipos",
            "fornecedores", "contratos", "aditivos", "eventos", "arquivos", "exemplos", "busca")
 
 

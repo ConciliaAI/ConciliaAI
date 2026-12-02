@@ -3,23 +3,36 @@
 As rotas deste módulo não usam cookies/sessões humanas. Cada endpoint declara
 exigir_integracao(<escopo>) e obtém o workspace exclusivamente da credencial.
 """
+import asyncio
 import hashlib
 import json
 import re
 from uuid import uuid4
 from pathlib import Path
+import time
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
-from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+import anyio
 
 from .. import config, db, pipeline
+from ..api.schemas.integracoes import (
+    ErpEnvioDetalheResponse,
+    ErpEnviosListaResponse,
+    ErpResultadosResponse,
+)
+from ..core.errors import ErrorCode
+from ..services.common import verificar_limite_documentos
 from .auth import autorizar_integracao
+from .adapters import obter_adaptador
 
 
 router = APIRouter(prefix="/api/erp/v1", tags=["Integração ERP"])
 
 MAX_ARQUIVOS = 20
+LEASE_SEGUNDOS = 90
+HEARTBEAT_SEGUNDOS = 20
 EXTENSOES_PERMITIDAS = {
     ".xml", ".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
     ".bmp", ".webp", ".zip",
@@ -46,23 +59,24 @@ def _sanitizar_envio(envio: dict) -> dict:
     resposta["erro_mensagem"] = None
 
     if erro_interno:
-        if "já foi enviado" in str(erro_interno).lower():
-            resposta["erro_codigo"] = "DUPLICATE_DOCUMENT"
+        texto_erro = str(erro_interno)
+        if texto_erro.startswith(f"[{ErrorCode.DUPLICATE_DOCUMENT.value}]") or "já foi enviado" in texto_erro.lower():
+            resposta["erro_codigo"] = ErrorCode.DUPLICATE_DOCUMENT.value
             resposta["erro_mensagem"] = (
                 "O documento já havia sido recebido anteriormente e não foi importado novamente."
             )
-        elif resposta.get("status") == "recusado":
-            resposta["erro_codigo"] = "DOCUMENTS_REJECTED"
+        elif texto_erro.startswith(f"[{ErrorCode.DOCUMENTS_REJECTED.value}]") or resposta.get("status") == "recusado":
+            resposta["erro_codigo"] = ErrorCode.DOCUMENTS_REJECTED.value
             resposta["erro_mensagem"] = (
                 "O envio não contém documentos válidos para processamento."
             )
-        elif resposta.get("status") == "falhou":
-            resposta["erro_codigo"] = "PROCESSING_FAILED"
+        elif texto_erro.startswith(f"[{ErrorCode.PROCESSING_FAILED.value}]") or resposta.get("status") == "falhou":
+            resposta["erro_codigo"] = ErrorCode.PROCESSING_FAILED.value
             resposta["erro_mensagem"] = (
                 "Não foi possível concluir o processamento. Consulte o suporte."
             )
         else:
-            resposta["erro_codigo"] = "PROCESSING_ERROR"
+            resposta["erro_codigo"] = ErrorCode.PROCESSING_ERROR.value
             resposta["erro_mensagem"] = (
                 "Ocorreu um problema no processamento. Consulte o suporte."
             )
@@ -105,10 +119,7 @@ async def receber_documentos(
     if not arquivos or len(arquivos) > MAX_ARQUIVOS:
         raise HTTPException(400, f"Envie de 1 a {MAX_ARQUIVOS} arquivos por requisição.")
     # Limite de documentos da conta dona do workspace (o mesmo das telas).
-    usados = db.q("""SELECT COUNT(*) c FROM docs WHERE ws IN (SELECT id FROM workspaces WHERE conta_id=
-                     (SELECT conta_id FROM workspaces WHERE id=?))""", (integracao["ws"],), um=True)["c"]
-    if usados >= config.LIMITE_DOCUMENTOS:
-        raise HTTPException(403, "A conta chegou ao limite de documentos.")
+    await run_in_threadpool(verificar_limite_documentos, integracao["ws"])
 
     max_bytes = config.MAX_MB * 1024 * 1024
     total_bytes = 0
@@ -139,33 +150,96 @@ async def receber_documentos(
         digest.update(conteudo)
     fingerprint = digest.hexdigest()
     agora = db.agora()
-    tentativa_id = uuid4().hex  # identidade imutável desta execução, mesmo após desbloqueio
+    agora_ts = time.time()
+    lease_ate = agora_ts + LEASE_SEGUNDOS
+    tentativa_id = uuid4().hex  # fencing token: cada tomada de posse recebe nova identidade
 
     # BEGIN IMMEDIATE serializa reservas concorrentes antes de qualquer efeito no pipeline.
     def reservar(conn):
         existente = conn.execute(
-            """SELECT fingerprint, status, envio_id, resposta_status, resposta_json
+            """SELECT fingerprint, status, envio_id, resposta_status, resposta_json,
+                      tentativa_id, lease_expires_at
                FROM integracao_requisicoes WHERE integracao_id=? AND chave=?""",
             (integracao["id"], idempotency_key),
         ).fetchone()
         if existente:
-            return dict(existente), False
-        conn.execute(
-            """INSERT INTO integracao_requisicoes
-               (integracao_id, chave, fingerprint, tentativa_id, status, criada_em, atualizada_em)
-               VALUES(?,?,?,?,'processando',?,?)""",
-            (integracao["id"], idempotency_key, fingerprint, tentativa_id, agora, agora),
+            registro = dict(existente)
+            if registro["fingerprint"] != fingerprint or registro["status"] == "concluido":
+                return registro, False
+            if registro["status"] == "processando" and registro["lease_expires_at"] is None:
+                # Reserva criada por versão anterior, sem lease: revoga a posse antiga.
+                # O status e o fencing token impedem que um callback legado crie um envio depois disso.
+                conn.execute(
+                    """UPDATE integracao_requisicoes
+                       SET status='indeterminado', tentativa_id=NULL, atualizada_em=?
+                       WHERE integracao_id=? AND chave=? AND status='processando'
+                         AND lease_expires_at IS NULL""",
+                    (agora, integracao["id"], idempotency_key),
+                )
+                registro["status"] = "indeterminado"
+                registro["tentativa_id"] = None
+                return registro, False
+            if registro["status"] == "processando":
+                if registro["envio_id"] is not None:
+                    if registro["lease_expires_at"] is not None and registro["lease_expires_at"] <= agora_ts:
+                        conn.execute(
+                            """UPDATE integracao_requisicoes SET status='indeterminado', atualizada_em=?
+                               WHERE integracao_id=? AND chave=? AND status='processando'
+                                 AND lease_expires_at<=? AND envio_id IS NOT NULL""",
+                            (agora, integracao["id"], idempotency_key, agora_ts),
+                        )
+                        registro["status"] = "indeterminado"
+                    return registro, False
+                if registro["lease_expires_at"] is None or registro["lease_expires_at"] > agora_ts:
+                    return registro, False
+                # A lease expirou sem envio associado: uma nova tentativa pode assumir a reserva.
+                cur = conn.execute(
+                    """UPDATE integracao_requisicoes
+                       SET tentativa_id=?, lease_expires_at=?, heartbeat_em=?, atualizada_em=?
+                       WHERE integracao_id=? AND chave=? AND status='processando'
+                         AND envio_id IS NULL AND lease_expires_at<=?""",
+                    (tentativa_id, lease_ate, agora_ts, agora, integracao["id"], idempotency_key, agora_ts),
+                )
+                return (None, True) if cur.rowcount == 1 else (registro, False)
+            if registro["status"] == "indeterminado" and registro["envio_id"] is None:
+                # Não desbloqueia automaticamente estados indeterminados: exigem reconciliação admin.
+                return registro, False
+            return registro, False
+        # O INSERT precisa ser atômico também no PostgreSQL. Dois workers podem
+        # observar "nenhuma reserva" no SELECT acima; ON CONFLICT/OR IGNORE faz
+        # apenas um deles conquistar a chave, sem transformar a corrida em HTTP 500.
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO integracao_requisicoes
+               (integracao_id, chave, fingerprint, tentativa_id, lease_expires_at,
+                heartbeat_em, status, criada_em, atualizada_em)
+               VALUES(?,?,?,?,?,?,'processando',?,?)""",
+            (integracao["id"], idempotency_key, fingerprint, tentativa_id,
+             lease_ate, agora_ts, agora, agora),
         )
-        conn.execute(
-            """INSERT INTO integracao_eventos
-               (integracao_id, ws, acao, endpoint, status, quando)
-               VALUES(?,?,?,?,?,?)""",
-            (integracao["id"], integracao["ws"], "recebimento_iniciado",
-             request.url.path, 202, agora),
-        )
-        return None, True
+        if cur.rowcount == 1:
+            conn.execute(
+                """INSERT INTO integracao_eventos
+                   (integracao_id, ws, acao, endpoint, status, quando)
+                   VALUES(?,?,?,?,?,?)""",
+                (integracao["id"], integracao["ws"], "recebimento_iniciado",
+                 request.url.path, 202, agora),
+            )
+            return None, True
 
-    existente, nova = db.transacao(reservar)
+        # Outra requisição venceu a disputa pela constraint única
+        # (integracao_id, chave). Releia o estado confirmado e aplique as
+        # mesmas regras de replay/conflito/processamento abaixo.
+        concorrente = conn.execute(
+            """SELECT fingerprint, status, envio_id, resposta_status, resposta_json,
+                      tentativa_id, lease_expires_at
+               FROM integracao_requisicoes WHERE integracao_id=? AND chave=?""",
+            (integracao["id"], idempotency_key),
+        ).fetchone()
+        if concorrente is None:
+            raise RuntimeError("A reserva idempotente concorrente não pôde ser recuperada.")
+        return dict(concorrente), False
+
+    existente, nova = await run_in_threadpool(db.transacao, reservar)
     if not nova:
         if existente["fingerprint"] != fingerprint:
             raise HTTPException(409, "Idempotency-Key já utilizada com conteúdo diferente.")
@@ -185,15 +259,44 @@ async def receber_documentos(
             "O processamento anterior ficou indeterminado. A chave permanece bloqueada para evitar duplicidade; solicite reconciliação operacional.",
         )
 
+    def renovar_lease():
+        instante = time.time()
+        def renovar(conn):
+            cur = conn.execute(
+                """UPDATE integracao_requisicoes
+                   SET lease_expires_at=?, heartbeat_em=?, atualizada_em=?
+                   WHERE integracao_id=? AND chave=? AND tentativa_id=?
+                     AND status='processando'
+                     AND lease_expires_at>?""",
+                (instante + LEASE_SEGUNDOS, instante, db.agora(),
+                 integracao["id"], idempotency_key, tentativa_id, instante),
+            )
+            return cur.rowcount == 1
+        return db.transacao(renovar)
+
+    async def manter_lease():
+        while True:
+            await asyncio.sleep(HEARTBEAT_SEGUNDOS)
+            try:
+                renovada = await run_in_threadpool(renovar_lease)
+            except Exception:
+                # A lease vence naturalmente; sem confirmação de renovação não há takeover seguro.
+                continue
+            if not renovada:
+                return
+
     def vincular_envio(conn, envio_id):
+        instante = time.time()
         cur = conn.execute(
             """UPDATE integracao_requisicoes SET envio_id=?, atualizada_em=?
-               WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'""",
-            (envio_id, db.agora(), integracao["id"], idempotency_key, tentativa_id),
+               WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'
+                 AND envio_id IS NULL AND lease_expires_at>?""",
+            (envio_id, db.agora(), integracao["id"], idempotency_key, tentativa_id, instante),
         )
         if cur.rowcount != 1:
             raise RuntimeError("A reserva idempotente não pôde ser vinculada ao envio.")
 
+    heartbeat = asyncio.create_task(manter_lease())
     try:
         resultado = await run_in_threadpool(
             pipeline.criar_envio,
@@ -205,7 +308,10 @@ async def receber_documentos(
             ao_criar_envio=vincular_envio,
         )
         envio_id = resultado["envio_id"]
-        envio = _envio_do_workspace(envio_id, integracao["ws"])
+        if resultado.get("paginas_enfileiradas"):
+            from ..services.runtime import acordar_trabalhador
+            acordar_trabalhador()
+        envio = await run_in_threadpool(_envio_do_workspace, envio_id, integracao["ws"])
 
         if resultado["documentos_aceitos"] > 0:
             codigo_http = 200 if resultado["status"] == "concluido" else 202
@@ -243,9 +349,10 @@ async def receber_documentos(
                 """UPDATE integracao_requisicoes
                    SET status='concluido', envio_id=?, resposta_status=?,
                        resposta_json=?, atualizada_em=?
-                   WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'""",
+                   WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'
+                     AND lease_expires_at>?""",
                 (envio_id, codigo_http, resposta_json, finalizado,
-                 integracao["id"], idempotency_key, tentativa_id),
+                 integracao["id"], idempotency_key, tentativa_id, time.time()),
             )
             if cur.rowcount != 1:
                 raise RuntimeError("Não foi possível finalizar a reserva idempotente.")
@@ -257,7 +364,7 @@ async def receber_documentos(
                  request.url.path, codigo_http, finalizado),
             )
 
-        db.transacao(concluir)
+        await run_in_threadpool(db.transacao, concluir)
         return JSONResponse(status_code=codigo_http, content=payload)
     except BaseException:
         # Inclui cancelamento da tarefa: a chave continua bloqueada e rastreável.
@@ -277,18 +384,25 @@ async def receber_documentos(
                         (integracao["id"], integracao["ws"], "recebimento_indeterminado",
                          request.url.path, 500, db.agora()),
                     )
-            db.transacao(registrar_falha)
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(db.transacao, registrar_falha)
         except Exception:
             pass
         raise
+    finally:
+        heartbeat.cancel()
+        try:
+            await heartbeat
+        except asyncio.CancelledError:
+            pass
 
 
-@router.get("/documents")
+@router.get("/documents", response_model=ErpEnviosListaResponse)
 def listar_envios(
     request: Request,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    integracao: dict = Depends(exigir_integracao("results:read")),
+    integracao: dict = Depends(exigir_integracao("documents:read")),
 ):
     """Lista envios do workspace da credencial, com paginação."""
     envios = db.q(
@@ -307,11 +421,11 @@ def listar_envios(
     return {"items": envios, "limit": limit, "offset": offset, "total": total}
 
 
-@router.get("/documents/{envio_id}")
+@router.get("/documents/{envio_id}", response_model=ErpEnvioDetalheResponse)
 def consultar_envio(
     request: Request,
     envio_id: int,
-    integracao: dict = Depends(exigir_integracao("results:read")),
+    integracao: dict = Depends(exigir_integracao("documents:read")),
 ):
     """Consulta status e contagens de um envio pertencente ao workspace autenticado."""
     envio = _sanitizar_envio(_envio_do_workspace(envio_id, integracao["ws"]))
@@ -334,7 +448,7 @@ def consultar_envio(
     return envio
 
 
-@router.get("/documents/{envio_id}/results")
+@router.get("/documents/{envio_id}/results", response_model=ErpResultadosResponse)
 def consultar_resultados(
     request: Request,
     envio_id: int,
@@ -362,7 +476,7 @@ def consultar_resultados(
         (envio_id, integracao["ws"]),
     )
     _auditar(integracao, request, "consulta_resultados", 200)
-    return {
+    dados_canonicos = {
         "envio_id": envio_id,
         "documentos_identificados": documentos,
         "notas_nfse": notas_nfse,
@@ -372,3 +486,6 @@ def consultar_resultados(
             "podem receber resultados adicionais quando o processamento terminar."
         ),
     }
+    # A API ERP v1 passa pelo adaptador neutro; futuros adaptadores de fornecedor
+    # poderão ser registrados sem alterar consultas, pipeline ou isolamento.
+    return obter_adaptador("generico").serializar_resultados(dados_canonicos)

@@ -13,19 +13,30 @@ import hmac
 import json
 import os
 import secrets
+import threading
 import time
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from . import db
 from . import config
 from .config import DADOS
+from .core.errors import (
+    AuthenticationError,
+    AuthorizationError,
+    DomainValidationError,
+    ErrorCode,
+    RateLimitError,
+)
+from .domain.estados import (
+    HIERARQUIA_PERFIS as PERFIS,
+    NOMES_PERFIS as NOMES,
+    perfil_autorizado,
+)
 from .seed import CONTA_DEMO
 
 COOKIE = "concilia_sessao"
 DURACAO = 12 * 3600
-PERFIS = {"admin": 3, "revisor": 2, "operador": 1}
-NOMES = {"admin": "Administrador", "revisor": "Revisor", "operador": "Operador"}
 
 
 def _segredo() -> bytes:
@@ -74,27 +85,37 @@ def criar_usuarios_padrao():
 def validar_usuario(usuario, nome, senha, perfil="operador") -> tuple[str, str]:
     """Confere os dados de um usuário novo sem gravar nada. Devolve (usuario, nome) já normalizados."""
     if not all(isinstance(v, str) for v in (usuario, nome, senha)):
-        raise HTTPException(400, "Informe nome, usuário e senha.")
+        raise DomainValidationError("Informe nome, usuário e senha.")
     usuario, nome = usuario.strip().lower(), nome.strip()
     if not re.fullmatch(r"[a-z0-9._@-]{3,60}", usuario):
-        raise HTTPException(400, "O usuário deve ter de 3 a 60 letras sem acento, números, ponto, hífen ou @.")
+        raise DomainValidationError("O usuário deve ter de 3 a 60 letras sem acento, números, ponto, hífen ou @.")
     if len(nome) < 2:
-        raise HTTPException(400, "Informe o nome da pessoa.")
+        raise DomainValidationError("Informe o nome da pessoa.")
     if len(senha) < 8:
-        raise HTTPException(400, "A senha precisa ter pelo menos 8 caracteres.")
+        raise DomainValidationError("A senha precisa ter pelo menos 8 caracteres.")
     if perfil not in PERFIS:
-        raise HTTPException(400, "Perfil inválido.")
+        raise DomainValidationError("Perfil inválido.")
     if db.q("SELECT 1 FROM usuarios WHERE usuario=?", (usuario,)):
-        raise HTTPException(400, "Esse usuário já existe. Escolha outro.")
+        raise DomainValidationError("Esse usuário já existe. Escolha outro.")
     return usuario, nome
 
 
 def criar_usuario(conta_id: str, usuario, nome, senha, perfil="operador") -> dict:
     """Cadastra um usuário numa conta. O login é único no sistema inteiro."""
-    usuario, nome = validar_usuario(usuario, nome, senha, perfil)
-    db.x("INSERT INTO usuarios(usuario, nome, perfil, senha_hash, conta_id) VALUES(?,?,?,?,?)",
-         (usuario, nome, perfil, hash_senha(senha), conta_id))
-    return {"usuario": usuario, "nome": nome, "perfil": perfil}
+    def _inserir(_conn):
+        u_norm, n_norm = validar_usuario(usuario, nome, senha, perfil)
+        db.x(
+            "INSERT INTO usuarios(usuario, nome, perfil, senha_hash, conta_id) VALUES(?,?,?,?,?)",
+            (u_norm, n_norm, perfil, hash_senha(senha), conta_id),
+        )
+        return {"usuario": u_norm, "nome": n_norm, "perfil": perfil}
+
+    try:
+        return db.transacao(_inserir)
+    except Exception as erro:
+        if type(erro).__name__ in ("IntegrityError", "UniqueViolation"):
+            raise DomainValidationError("Esse usuário já existe. Escolha outro.") from None
+        raise
 
 
 def conta_do_usuario(usuario: str) -> str | None:
@@ -133,22 +154,40 @@ def _ler(token: str) -> dict | None:
 LIMITE_TENTATIVAS = 5
 BLOQUEIO_SEGUNDOS = 5 * 60
 _erros_login: dict[str, list[float]] = {}
+_trava_login = threading.Lock()
+
+
+def _limpar_erros_expirados(agora: float) -> None:
+    if len(_erros_login) <= 256:
+        return
+    expirados = [k for k, ts in _erros_login.items() if not any(agora - t < BLOQUEIO_SEGUNDOS for t in ts)]
+    for k in expirados:
+        _erros_login.pop(k, None)
 
 
 def entrar(usuario, senha) -> tuple[str, dict]:
     if not isinstance(usuario, str) or not isinstance(senha, str):
-        raise HTTPException(400, "Informe usuário e senha.")
+        raise DomainValidationError("Informe usuário e senha.")
     usuario = usuario.strip().lower()
     agora = time.time()
-    recentes = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
-    if len(recentes) >= LIMITE_TENTATIVAS:
-        espera = int(BLOQUEIO_SEGUNDOS - (agora - recentes[0])) // 60 + 1
-        raise HTTPException(429, f"Muitas tentativas erradas. Tente de novo em {espera} min.")
+    with _trava_login:
+        _limpar_erros_expirados(agora)
+        recentes = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
+        if recentes:
+            _erros_login[usuario] = recentes
+        else:
+            _erros_login.pop(usuario, None)
+        if len(recentes) >= LIMITE_TENTATIVAS:
+            espera = int(BLOQUEIO_SEGUNDOS - (agora - recentes[0])) // 60 + 1
+            raise RateLimitError(f"Muitas tentativas erradas. Tente de novo em {espera} min.")
     u = db.q("SELECT * FROM usuarios WHERE usuario=?", (usuario,), um=True)
     if not u or not confere_senha(senha, u["senha_hash"]):
-        _erros_login[usuario] = [*recentes, agora]
-        raise HTTPException(401, "Usuário ou senha incorretos.")
-    _erros_login.pop(usuario, None)
+        with _trava_login:
+            atual = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
+            _erros_login[usuario] = [*atual, agora]
+        raise AuthenticationError("Usuário ou senha incorretos.", code=ErrorCode.AUTH_INVALID_CREDENTIALS)
+    with _trava_login:
+        _erros_login.pop(usuario, None)
     publico = {"usuario": u["usuario"], "nome": u["nome"], "perfil": u["perfil"]}
     return sessao_para(publico), publico
 
@@ -178,7 +217,7 @@ def usuario_da_requisicao(request: Request) -> dict | None:
 def exigir(request: Request, perfil_minimo: str) -> dict:
     u = getattr(request.state, "usuario", None) or usuario_da_requisicao(request)
     if not u:
-        raise HTTPException(401, "Entre na sua conta para continuar.")
-    if PERFIS.get(u["perfil"], 0) < PERFIS[perfil_minimo]:
-        raise HTTPException(403, f"Só {NOMES[perfil_minimo].lower()} ou acima pode fazer isso.")
+        raise AuthenticationError("Entre na sua conta para continuar.", code=ErrorCode.AUTH_REQUIRED)
+    if not perfil_autorizado(u["perfil"], perfil_minimo):
+        raise AuthorizationError(f"Só {NOMES[perfil_minimo].lower()} ou acima pode fazer isso.", code=ErrorCode.AUTH_FORBIDDEN)
     return u

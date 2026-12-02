@@ -2,17 +2,35 @@
 
 ## Escopo do acesso
 
-As credenciais ERP são associadas a um **workspace** no cadastro. O workspace não é aceito do corpo, da query ou da rota ERP. Uma credencial com `documents:write` envia documentos para esse workspace; `results:read` consulta **todos os envios do mesmo workspace**, inclusive envios realizados pela interface ou por outras integrações. Não existe restrição por credencial de origem. É uma decisão explícita desta versão; revogar `results:read` se uma integração não deve ter visibilidade de todos os envios da empresa.
+As credenciais ERP são associadas a um **workspace** no cadastro. O workspace não é aceito do corpo, da query ou da rota ERP. Cada credencial recebe apenas os escopos necessários:
 
-Consultas a outros workspaces retornam 404. O ID de `documents/{envio_id}` é do **envio/lote**, não de documento individual.
+- `documents:write`: envia documentos para o workspace vinculado.
+- `documents:read`: lista envios e consulta status, progresso e contagens.
+- `results:read`: consulta os resultados fiscais estruturados.
+
+A listagem `GET /documents` e o detalhe `GET /documents/{envio_id}` exigem `documents:read`. A consulta `GET /documents/{envio_id}/results` exige `results:read`. Uma credencial com apenas `documents:read` não pode consultar os resultados fiscais estruturados.
+
+**Compatibilidade:** credenciais antigas que possuem `results:read` continuam autorizadas a consultar status e detalhe, além dos resultados. Isso evita interromper integrações existentes. Novas credenciais podem receber somente `documents:read` para acompanhamento operacional. A criação sem campo `permissoes` mantém o padrão legado `documents:write` + `results:read`; recomenda-se informar explicitamente os escopos mínimos necessários.
+
+`results:read` consulta **todos os envios do mesmo workspace**, inclusive envios realizados pela interface ou por outras integrações. Não existe restrição por credencial de origem. A separação granular é por tipo de operação, não por origem do envio. Consultas a outros workspaces retornam 404. O ID de `documents/{envio_id}` é do **envio/lote**, não de documento individual.
 
 ## Dados expostos
 
 Respostas de listagem e detalhe incluem metadados técnicos e operacionais: ID, timestamps, estado, totais, progresso e códigos de erro controlados. A rota `results` inclui IDs, tipo, confiança, páginas, status, valores monetários, modelo fiscal, número, chave de acesso fiscal e data de emissão. Não inclui XML original, OCR integral, caminhos internos, CPF em campo específico, nome original do arquivo, origem livre, nomes de pessoas/empresas nem descrição textual livre.
 
-A chave de acesso fiscal pode conter CNPJ e deve ser tratada como dado empresarial protegido pelo controle de workspace. Para casos de uso que exijam nomes/descrições, criar versão com permissões granulares, minimização e anonimização apropriadas; não acrescentar campos sensíveis silenciosamente ao contrato v1.
+A chave de acesso fiscal pode conter CNPJ e deve ser tratada como dado empresarial protegido pelo controle de workspace. As permissões granulares separam consulta operacional e leitura dos resultados fiscais; elas não autorizam exposição adicional de nomes ou descrições livres. Não acrescentar campos sensíveis silenciosamente ao contrato v1.
 
 Os endpoints exigem TLS na implantação e não substituem política de retenção de dados e acesso aos resultados.
+
+## Adaptadores ERP
+
+A API ERP v1 utiliza o adaptador interno `generico` para serializar os resultados canônicos do ConciliaAI em JSON. O adaptador atua na saída de resultados e mantém o contrato público v1; não altera o pipeline de ingestão, OCR, classificação ou conciliação.
+
+O contrato interno está em `app/integrations/adapters/base.py`. O adaptador genérico está em `generico.py` e é selecionado pelo registro explícito em `registry.py`. O registro aceita apenas adaptadores incluídos pelo código da aplicação; o cliente ERP não pode informar um módulo Python, classe ou URL para carregar código dinamicamente.
+
+A serialização usa listas permitidas de campos por tipo de resultado. Campos internos ou não previstos, como conteúdo XML bruto, CPF e caminhos de armazenamento, não são propagados automaticamente. A autorização `results:read` continua sendo exigida antes da consulta e o workspace continua vindo exclusivamente da credencial.
+
+**Limitação da versão atual:** o adaptador genérico é o único implementado e conectado à API. Ainda não existem conectores específicos para TOTVS, SAP, Oracle ou outros fabricantes, nem sincronização de saída autenticada com esses sistemas. Cada futuro adaptador específico deverá mapear o contrato canônico para o formato do fornecedor, ter testes de contrato e ser registrado explicitamente; não deverá contornar autenticação, escopos, isolamento ou auditoria.
 
 ## Idempotência e recuperação
 

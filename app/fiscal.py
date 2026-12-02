@@ -7,105 +7,26 @@
 """
 import json
 import re
-from datetime import date
 from xml.etree import ElementTree
 
 from . import config
-from .analise import limpar_ocr, norm
-
-TIPO_NOTA = "Nota fiscal de serviço"
-TIPO_CONTRATO = "Contrato de prestação de serviços"
-TIPO_ADITIVO = "Aditivo contratual"
-TIPOS_FISCAIS = (TIPO_NOTA, TIPO_CONTRATO, TIPO_ADITIVO)
-
-
-# ------------------------------------------------------------------ utilidades
-def so_digitos(s) -> str:
-    return re.sub(r"\D", "", str(s or ""))
-
-
-def cnpj_valido(cnpj) -> bool:
-    d = so_digitos(cnpj)
-    if len(d) != 14 or len(set(d)) == 1:
-        return False
-    for tam in (12, 13):
-        pesos = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] if tam == 12 else [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-        resto = sum(int(a) * b for a, b in zip(d[:tam], pesos)) % 11
-        if int(d[tam]) != (0 if resto < 2 else 11 - resto):
-            return False
-    return True
-
-
-def fmt_cnpj(cnpj) -> str:
-    d = so_digitos(cnpj)
-    return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}" if len(d) == 14 else (cnpj or "")
-
-
-def valor(s) -> float | None:
-    """'R$ 4.000,00' -> 4000.0 ; '4000.00' -> 4000.0"""
-    if s is None:
-        return None
-    t = re.sub(r"[^\d,.\-]", "", str(s))
-    if not re.search(r"\d", t):
-        return None
-    if "," in t:
-        t = t.replace(".", "").replace(",", ".")
-    elif t.count(".") > 1:
-        t = t.replace(".", "")
-    try:
-        return round(float(t), 2)
-    except ValueError:
-        return None
-
-
-def brl(v) -> str:
-    if v is None:
-        return "—"
-    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-
-
-RE_DATA_BR = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
-RE_DATA_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})")
-
-
-def datas(s) -> list[str]:
-    """Todas as datas do texto, em ordem, no formato AAAA-MM-DD."""
-    achadas = []
-    # Sem \b: o OCR cola palavras nas datas ("01/01/2026a 31/12/2026").
-    for m in re.finditer(r"(?<!\d)\d{2}/\d{2}/\d{4}(?!\d)|(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", str(s or "")):
-        t = m.group(0)
-        b = RE_DATA_BR.match(t)
-        iso = f"{b.group(3)}-{b.group(2)}-{b.group(1)}" if b else t[:10]
-        try:
-            date.fromisoformat(iso)
-            achadas.append(iso)
-        except ValueError:
-            pass
-    return achadas
-
-
-def data(s) -> str | None:
-    d = datas(s)
-    return d[0] if d else None
-
-
-def competencia(s) -> str | None:
-    t = str(s or "")
-    m = re.search(r"\b(\d{4})-(\d{2})\b", t) or None
-    if m:
-        return f"{m.group(1)}-{m.group(2)}"
-    m = re.search(r"\b(\d{2})/(\d{4})\b", t)
-    return f"{m.group(2)}-{m.group(1)}" if m else None
-
-
-def fmt_data(iso) -> str:
-    if not iso:
-        return "—"
-    try:
-        d = date.fromisoformat(iso[:10])
-        return d.strftime("%d/%m/%Y")
-    except ValueError:
-        return iso
+from .domain.documentos import limpar_ocr
+from .domain.fiscal import TIPO_ADITIVO, TIPO_CONTRATO, TIPO_NOTA, TIPOS_FISCAIS
+from .domain.shared import (
+    RE_CNPJ,
+    RE_DATA_BR,
+    RE_DATA_ISO,
+    cnpj_valido,
+    extrair_datas_iso as datas,
+    fmt_cnpj,
+    formatar_brl as brl,
+    formatar_data_br as fmt_data,
+    normalizar_texto as norm,
+    parse_competencia as competencia,
+    parse_valor_monetario as valor,
+    primeira_data_iso as data,
+    so_digitos,
+)
 
 
 # ------------------------------------------------------------------ XML da NFS-e
@@ -300,9 +221,6 @@ def _rotulados(texto: str, rotulos: dict) -> dict:
             if campo in achados:
                 break
     return achados
-
-
-RE_CNPJ = re.compile(r"(?<!\d)\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}(?!\d)")
 
 
 def extrair_local(tipo: str, texto: str) -> dict:

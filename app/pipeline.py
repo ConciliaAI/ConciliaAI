@@ -9,7 +9,8 @@ import zipfile
 from pathlib import Path
 
 from . import analise, conciliacao, config, danfe, db, fiscal, ocr, originais, protecao_ia, roteador_fiscal
-from .classificacao_subtipos import identificar_subtipo, TIPO_COMPATIVEL
+from .domain.documentos import TIPO_COMPATIVEL, identificar_subtipo, verificar_integridade as integridade
+from .domain.estados import pode_retomar_envio
 from . import arquivos as armazenamento
 from .config import ENVIOS, PAGINAS
 
@@ -113,12 +114,21 @@ def criar_envio(ws: str, arquivos: list[tuple[str, bytes]], origem: str, usuario
     arquivos_duplicados = 0
     for i, (nome_arq, conteudo) in enumerate(arquivos):
         digest = hashlib.sha256(conteudo).hexdigest()
-        anterior = db.q("SELECT envio_id FROM arquivos WHERE ws=? AND sha256=?", (ws, digest), um=True)
-        if anterior and not permitir_repetido:
+
+        def _registrar_arquivo(_conn):
+            if db.POSTGRES:
+                db.q("SELECT pg_advisory_xact_lock(hashtext(?))", (f"arq:{ws}:{digest}",))
+            anterior = db.q("SELECT envio_id FROM arquivos WHERE ws=? AND sha256=?", (ws, digest), um=True)
+            if anterior and not permitir_repetido:
+                return anterior["envio_id"]
+            db.x("INSERT INTO arquivos(ws, sha256, envio_id, nome) VALUES(?,?,?,?)", (ws, digest, eid, nome_arq))
+            return None
+
+        duplicado_eid = db.transacao(_registrar_arquivo)
+        if duplicado_eid is not None:
             arquivos_duplicados += 1
-            db.evento(eid, f"“{nome_arq}” já foi enviado no envio #{anterior['envio_id']}. Ignorado para não duplicar.")
+            db.evento(eid, f"“{nome_arq}” já foi enviado no envio #{duplicado_eid}. Ignorado para não duplicar.")
             continue
-        db.x("INSERT INTO arquivos(ws, sha256, envio_id, nome) VALUES(?,?,?,?)", (ws, digest, eid, nome_arq))
         seguro = f"{i:03d}_" + "".join(c if c.isalnum() or c in "._-" else "_" for c in Path(nome_arq).name)
         caminho = pasta / seguro
         armazenamento.gravar(caminho, conteudo)
@@ -203,7 +213,33 @@ class Trabalhador(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True)
         self.acordar = threading.Event()
+        self.parar = threading.Event()
         self.tentativas = {}  # (envio, página) -> falhas seguidas ao ler a página
+
+    def encerrar(self, timeout: float = 5.0) -> None:
+        self.parar.set()
+        self.acordar.set()
+        if self.is_alive() and threading.current_thread() is not self:
+            self.join(timeout=timeout)
+
+    def _reservar_proximo_envio(self) -> dict | None:
+        def _claim(_conn):
+            sql = """SELECT * FROM envios WHERE status='fila' AND (servidor=? OR servidor IS NULL)
+                     ORDER BY id LIMIT 1"""
+            if db.POSTGRES:
+                sql += " FOR UPDATE SKIP LOCKED"
+            e = db.q(sql, (config.SERVIDOR_ID,), um=True)
+            if not e:
+                return None
+            if db.alterar(
+                "UPDATE envios SET status='processando', erro=NULL WHERE id=? AND status='fila'",
+                (e["id"],),
+            ) != 1:
+                return None
+            e["status"] = "processando"
+            return e
+
+        return db.transacao(_claim)
 
     def run(self):
         try:
@@ -214,11 +250,10 @@ class Trabalhador(threading.Thread):
         # neste computador: com o banco compartilhado, os dos outros continuam com quem os recebeu.
         for e in db.q("SELECT * FROM envios WHERE status='processando' AND (servidor=? OR servidor IS NULL)",
                       (config.SERVIDOR_ID,)):
-            db.x("UPDATE envios SET status='fila', retomadas=retomadas+1 WHERE id=?", (e["id"],))
-            db.evento(e["id"], f"O programa foi fechado no meio. Retomando da página {e['feitas'] + 1}, sem repetir as anteriores.")
-        while True:
-            e = db.q("""SELECT * FROM envios WHERE status='fila' AND (servidor=? OR servidor IS NULL)
-                        ORDER BY id LIMIT 1""", (config.SERVIDOR_ID,), um=True)
+            if db.alterar("UPDATE envios SET status='fila', retomadas=retomadas+1 WHERE id=? AND status='processando'", (e["id"],)) == 1:
+                db.evento(e["id"], f"O programa foi fechado no meio. Retomando da página {e['feitas'] + 1}, sem repetir as anteriores.")
+        while not self.parar.is_set():
+            e = self._reservar_proximo_envio()
             if not e:
                 self.acordar.wait(1.5)
                 self.acordar.clear()
@@ -232,11 +267,15 @@ class Trabalhador(threading.Thread):
 
     def falhou(self, eid, msg, automatico):
         e = db.q("SELECT * FROM envios WHERE id=?", (eid,), um=True)
-        db.x("UPDATE envios SET status='falhou', erro=? WHERE id=? AND status!='cancelado'", (msg, eid))
+        if not e or e["status"] == "cancelado":
+            return
+        if db.alterar("UPDATE envios SET status='falhou', erro=? WHERE id=? AND status IN ('fila','processando')", (msg, eid)) != 1:
+            return
         db.evento(eid, f"Falha na página {e['feitas'] + 1}: {msg}. As {e['feitas']} páginas anteriores estão salvas.")
-        if automatico:
+        if automatico and not self.parar.is_set():
             def retomar():
-                time.sleep(4)
+                if self.parar.wait(4):
+                    return
                 atual = db.q("SELECT status FROM envios WHERE id=?", (eid,), um=True)
                 if atual and atual["status"] == "falhou":
                     retomar_envio(eid, "Retomada automática")
@@ -247,19 +286,25 @@ class Trabalhador(threading.Thread):
         eid, ws = e["id"], e["ws"]
         cfg = db.get_config(ws)
         usar_claude = cfg.get("usar_claude") == "1"
-        db.x("UPDATE envios SET status='processando', erro=NULL, motor=? WHERE id=?",
-             ("ia" if usar_claude and analise.config.ia_configurada() else "local", eid))
+        motor = "ia" if usar_claude and analise.config.ia_configurada() else "local"
+        if db.alterar(
+            "UPDATE envios SET status='processando', erro=NULL, motor=? WHERE id=? AND status IN ('fila','processando')",
+            (motor, eid),
+        ) != 1:
+            return
         tipos = db.tipos_ws(ws)
         exemplos = db.q("SELECT * FROM exemplos WHERE ws=?", (ws,))
         pendentes = db.q("SELECT * FROM paginas WHERE envio_id=? AND status='pendente' ORDER BY n", (eid,))
         aberto, conteudo = None, None  # último arquivo decifrado (só na memória), para não decifrar a cada página
         for p in pendentes:
+            if self.parar.is_set():
+                return
             estado = db.q("SELECT status, falha_simulada FROM envios WHERE id=?", (eid,), um=True)
+            if not estado or estado["status"] == "cancelado":
+                return  # o evento já foi registrado por quem cancelou
             if estado["status"] == "pausado":
                 db.evento(eid, f"Pausado na página {p['n']}.")
                 return
-            if estado["status"] == "cancelado":
-                return  # o evento já foi registrado por quem cancelou
             if estado["falha_simulada"]:
                 db.x("UPDATE envios SET falha_simulada=0 WHERE id=?", (eid,))
                 raise FalhaSimulada("queda simulada de conexão")
@@ -303,6 +348,11 @@ class Trabalhador(threading.Thread):
             armazenamento.enviar(png)  # cópia da página no Storage, em segundo plano
             db.x("UPDATE envios SET feitas=(SELECT COUNT(*) FROM paginas WHERE envio_id=? AND status IN ('feita','erro')) WHERE id=?",
                  (eid, eid))
+        if self.parar.is_set():
+            return
+        estado_pos = db.q("SELECT status FROM envios WHERE id=?", (eid,), um=True)
+        if not estado_pos or estado_pos["status"] != "processando":
+            return
         agrupar(eid)
         conciliacao.extrair_envio(eid)
         # DANFE (NF-e de produto) não tem contrato: a conferência é da nota com ela mesma (app/danfe.py).
@@ -311,7 +361,11 @@ class Trabalhador(threading.Thread):
             db.evento(eid, f"DANFE: {r_danfe['notas']} nota(s) conferida(s), {r_danfe['com_problema']} com problema "
                            "(enviadas para a Revisão humana).")
         r = conciliacao.conciliar(ws)
-        db.x("UPDATE envios SET status='concluido', terminado_em=? WHERE id=?", (db.agora(), eid))
+        if db.alterar(
+            "UPDATE envios SET status='concluido', terminado_em=? WHERE id=? AND status='processando'",
+            (db.agora(), eid),
+        ) != 1:
+            return
         n_docs = db.q("SELECT COUNT(*) c FROM docs WHERE envio_id=?", (eid,), um=True)["c"]
         n_rev = db.q("SELECT COUNT(*) c FROM docs WHERE envio_id=? AND status='revisao'", (eid,), um=True)["c"]
         db.evento(eid, f"Concluído: {n_docs} documentos separados, {n_rev} para confirmar. "
@@ -319,55 +373,22 @@ class Trabalhador(threading.Thread):
 
 
 def retomar_envio(eid, motivo="Retomado"):
-    e = db.q("SELECT * FROM envios WHERE id=?", (eid,), um=True)
-    if not e or e["status"] not in ("falhou", "pausado"):
-        return False
-    db.x("UPDATE envios SET status='fila', retomadas=retomadas+1 WHERE id=?", (eid,))
-    db.evento(eid, f"{motivo}: continua da página {e['feitas'] + 1} (as anteriores já estavam salvas).")
-    return True
+    def _retomar(_conn):
+        e = db.q("SELECT * FROM envios WHERE id=?", (eid,), um=True)
+        if not e or not pode_retomar_envio(e["status"]):
+            return False
+        if db.alterar(
+            "UPDATE envios SET status='fila', retomadas=retomadas+1 WHERE id=? AND status IN ('falhou','pausado')",
+            (eid,),
+        ) != 1:
+            return False
+        db.evento(eid, f"{motivo}: continua da página {e['feitas'] + 1} (as anteriores já estavam salvas).")
+        return True
+
+    return db.transacao(_retomar)
 
 
 # ------------------------------------------------------------------ agrupamento
-def _chave_texto(texto: str) -> str:
-    return "".join(ch for ch in analise.norm(texto or "") if ch.isalnum())
-
-
-def integridade(pags: list[dict], todas: list[dict] | None = None) -> list[str]:
-    """Problemas do documento pela numeração ("3 de 9") e pelo texto: página repetida, páginas faltando,
-    página escaneada duas vezes. Lista vazia = documento inteiro."""
-    problemas = []
-    nums = [(p, analise.extrair_basico(p["texto"] or "")["pag"]) for p in pags]
-    com_num = [(p, k) for p, k in nums if k]
-    if com_num:
-        totais = [k[1] for _, k in com_num]
-        n = max(set(totais), key=totais.count)
-        vistos = {}
-        for p, (k, tot) in com_num:
-            if tot == n and 1 <= k <= n:
-                vistos.setdefault(k, []).append(p["n"])
-        for k, onde in sorted(vistos.items()):
-            if len(onde) > 1:
-                problemas.append(f"Página repetida: a página {k} de {n} aparece {len(onde)} vezes (págs. {', '.join(map(str, onde))} do lote)")
-        faltam = [k for k in range(1, n + 1) if k not in vistos]
-        sem_num = len(pags) - len(com_num)  # páginas ilegíveis podem ser justamente as que "faltam"
-        if faltam and len(faltam) > sem_num and len(com_num) >= max(2, len(pags) // 2):
-            lista = ", ".join(map(str, faltam[:6])) + ("…" if len(faltam) > 6 else "")
-            problemas.append(f"Documento incompleto: falta{'m' if len(faltam) > 1 else ''} a{'s' if len(faltam) > 1 else ''} página{'s' if len(faltam) > 1 else ''} {lista} de {n}")
-    # Mesma folha escaneada duas vezes (texto praticamente igual, sem depender da numeração).
-    chaves = {}
-    for p in (todas or pags):
-        c = _chave_texto(p["texto"])
-        if len(c) >= 200:
-            chaves.setdefault(c, []).append(p["n"])
-    meus = {p["n"] for p in pags}
-    for onde in chaves.values():
-        if len(onde) > 1 and meus & set(onde[1:]):
-            texto = f"Página escaneada duas vezes: o conteúdo das págs. {', '.join(map(str, onde))} do lote é igual"
-            if not any(texto[:40] in x or "Página repetida" in x for x in problemas):
-                problemas.append(texto)
-    return problemas
-
-
 def atualizar_subtipo(did: int, forcar: bool = False) -> dict | None:
     """Calcula o subtipo para o documento inteiro; preserva correção humana."""
     doc = db.q("SELECT envio_id, pag_ini, pag_fim, tipo, subtipo_manual FROM docs WHERE id=?",

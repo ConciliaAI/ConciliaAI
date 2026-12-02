@@ -6,6 +6,7 @@ Dois motores com o mesmo código:
   do SQLite (placeholders ?, INSERT OR IGNORE...) e traduzido aqui; o esquema também.
 """
 import json
+import queue
 import re
 import sqlite3
 import threading
@@ -16,11 +17,13 @@ from .config import BANCO, BANCO_URL, PG_ESQUEMA
 
 POSTGRES = BANCO_URL.startswith(("postgres://", "postgresql://"))
 _lock = threading.RLock()
+_estado_local = threading.local()
+_pg_pool: queue.LifoQueue = queue.LifoQueue(maxsize=16)
 
 # Tabelas com id numérico gerado pelo banco: no Postgres o INSERT devolve o id com RETURNING.
 _COM_ID = {"tipos", "envios", "paginas", "docs", "eventos", "exemplos", "acessos", "arquivos", "fornecedores",
            "contratos", "aditivos", "notas", "divergencias", "trilha", "avisos", "integracoes", "integracao_eventos",
-           "integracao_requisicoes", "documentos_fiscais"}
+           "integracao_requisicoes", "documentos_fiscais", "webhook_destinos", "webhook_entregas"}
 
 
 @lru_cache(maxsize=2048)
@@ -125,16 +128,81 @@ class _ConexaoPostgres:
     def commit(self):
         pass  # autocommit fora de db.transacao
 
+    def close(self):
+        try:
+            self._con.close()
+        except Exception:
+            pass
+
 
 def _conectar():
     if POSTGRES:
         return _ConexaoPostgres(BANCO_URL)
-    con = sqlite3.connect(BANCO, check_same_thread=False)
+    con = sqlite3.connect(BANCO, timeout=30.0, check_same_thread=False)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout=5000")
     con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA synchronous=NORMAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.execute("PRAGMA secure_delete=ON")  # o que é apagado ou trocado é zerado no arquivo
     return con
+
+
+def _conexao_leitura_sqlite():
+    """Conexão de leitura por thread (WAL + query_only + autocommit) para não disputar _lock de escrita."""
+    atual = getattr(_estado_local, "sqlite_ro", None)
+    if atual is not None:
+        con, banco_reg = atual
+        if banco_reg == BANCO:
+            return con
+        try:
+            con.close()
+        except Exception:
+            pass
+    con = sqlite3.connect(BANCO, timeout=30.0, check_same_thread=False, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout=5000")
+    con.execute("PRAGMA query_only=ON")
+    _estado_local.sqlite_ro = (con, BANCO)
+    return con
+
+
+def _pegar_pg() -> _ConexaoPostgres:
+    try:
+        return _pg_pool.get_nowait()
+    except queue.Empty:
+        return _ConexaoPostgres(BANCO_URL)
+
+
+def _devolver_pg(con: _ConexaoPostgres, saudavel: bool = True) -> None:
+    if saudavel and not con.in_transaction:
+        try:
+            _pg_pool.put_nowait(con)
+            return
+        except queue.Full:
+            pass
+    con.close()
+
+
+def _com_pg(operacao):
+    tx_con = getattr(_estado_local, "tx_con", None)
+    if tx_con is not None:
+        return operacao(tx_con)
+    con = _pegar_pg()
+    saudavel = True
+    try:
+        try:
+            return operacao(con)
+        except Exception as erro:
+            if isinstance(erro, con._psycopg.OperationalError) and not con.in_transaction:
+                saudavel = False
+                _devolver_pg(con, False)
+                con = _ConexaoPostgres(BANCO_URL)
+                saudavel = True
+                return operacao(con)
+            raise
+    finally:
+        _devolver_pg(con, saudavel)
 
 
 _con = _conectar()
@@ -156,7 +224,18 @@ def agora():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _eh_leitura(sql: str) -> bool:
+    return sql.lstrip().upper().startswith(("SELECT", "WITH"))
+
+
 def q(sql, args=(), um=False):
+    if POSTGRES:
+        linhas = _com_pg(lambda c: [dict(r) for r in c.execute(sql, args).fetchall()])
+        return (linhas[0] if linhas else None) if um else linhas
+    if getattr(_estado_local, "in_tx", 0) == 0 and _eh_leitura(sql):
+        cur = _conexao_leitura_sqlite().execute(sql, args)
+        linhas = [dict(r) for r in cur.fetchall()]
+        return (linhas[0] if linhas else None) if um else linhas
     with _lock:
         cur = _executar(sql, args)
         linhas = [dict(r) for r in cur.fetchall()]
@@ -164,33 +243,69 @@ def q(sql, args=(), um=False):
 
 
 def x(sql, args=()):
+    if POSTGRES:
+        return _com_pg(lambda c: c.execute(sql, args).lastrowid)
     with _lock:
         cur = _executar(sql, args)
-        _con.commit()
+        if getattr(_estado_local, "in_tx", 0) == 0:
+            _con.commit()
         return cur.lastrowid
+
+
+def alterar(sql, args=()) -> int:
+    """Executa UPDATE/DELETE e devolve a quantidade de linhas afetadas (para guardas otimistas CAS)."""
+    if POSTGRES:
+        return _com_pg(lambda c: c.execute(sql, args).rowcount)
+    with _lock:
+        cur = _executar(sql, args)
+        if getattr(_estado_local, "in_tx", 0) == 0:
+            _con.commit()
+        return cur.rowcount
 
 
 def transacao(operacao):
     """Executa uma unidade atômica, inclusive quando chamada dentro de outra transação.
 
-    SQLite: BEGIN IMMEDIATE no nível externo e SAVEPOINT nas chamadas aninhadas.
-    Postgres: transaction() do psycopg, que também vira SAVEPOINT quando aninhada.
+    SQLite: BEGIN IMMEDIATE no nível externo e SAVEPOINT único nas chamadas aninhadas.
+    Postgres: pool de conexões + transaction() do psycopg, virando SAVEPOINT quando aninhada.
     """
-    with _lock:
-        if POSTGRES:
-            _con._transacoes += 1
+    if POSTGRES:
+        tx_con = getattr(_estado_local, "tx_con", None)
+        if tx_con is not None:
+            tx_con._transacoes += 1
             try:
-                with _con.transaction():
-                    return operacao(_con)
+                with tx_con.transaction():
+                    return operacao(tx_con)
             finally:
-                _con._transacoes -= 1
-        aninhada = _con.in_transaction
-        ponto = "db_transacao_aninhada"
+                tx_con._transacoes -= 1
+        con = _pegar_pg()
+        saudavel = True
+        _estado_local.tx_con = con
+        _estado_local.in_tx = 1
+        con._transacoes += 1
+        try:
+            with con.transaction():
+                return operacao(con)
+        except Exception as erro:
+            if isinstance(erro, con._psycopg.OperationalError):
+                saudavel = False
+            raise
+        finally:
+            con._transacoes -= 1
+            _estado_local.tx_con = None
+            _estado_local.in_tx = 0
+            _devolver_pg(con, saudavel)
+
+    with _lock:
+        nivel = getattr(_estado_local, "in_tx", 0)
+        aninhada = nivel > 0 or _con.in_transaction
+        ponto = f"db_sp_{nivel}"
         try:
             if aninhada:
                 _con.execute(f"SAVEPOINT {ponto}")
             else:
                 _con.execute("BEGIN IMMEDIATE")
+            _estado_local.in_tx = nivel + 1
             resultado = operacao(_con)
             if aninhada:
                 _con.execute(f"RELEASE SAVEPOINT {ponto}")
@@ -204,13 +319,18 @@ def transacao(operacao):
             else:
                 _con.rollback()
             raise
+        finally:
+            _estado_local.in_tx = nivel
 
 
 def inserir_se_novo(sql, args=()):
     """INSERT OR IGNORE com resposta baseada em rowcount, sem falso sucesso de lastrowid."""
+    if POSTGRES:
+        return _com_pg(lambda c: c.execute(sql, args).rowcount == 1)
     with _lock:
         cur = _executar(sql, args)
-        _con.commit()
+        if getattr(_estado_local, "in_tx", 0) == 0:
+            _con.commit()
         return cur.rowcount == 1
 
 
@@ -325,6 +445,8 @@ CREATE TABLE IF NOT EXISTS integracao_requisicoes(
   chave TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
   tentativa_id TEXT,
+  lease_expires_at REAL,
+  heartbeat_em REAL,
   status TEXT NOT NULL DEFAULT 'processando'
     CHECK(status IN ('processando','indeterminado','concluido')),
   envio_id INTEGER,
@@ -337,6 +459,54 @@ CREATE TABLE IF NOT EXISTS integracao_requisicoes(
 );
 CREATE INDEX IF NOT EXISTS i_integracao_requisicoes_status
   ON integracao_requisicoes(integracao_id, status);
+-- Contadores de rate limiting: chave opaca por grupo/IP/janela, compartilhada entre workers.
+CREATE TABLE IF NOT EXISTS api_rate_limits(
+  chave TEXT PRIMARY KEY,
+  requisicoes INTEGER NOT NULL DEFAULT 0,
+  atualizado_em INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS i_api_rate_limits_atualizado ON api_rate_limits(atualizado_em);
+-- Webhooks ERP: destinos por workspace e outbox durável de entregas.
+CREATE TABLE IF NOT EXISTS webhook_destinos(
+  id INTEGER PRIMARY KEY,
+  ws TEXT NOT NULL,
+  nome TEXT NOT NULL,
+  url TEXT NOT NULL,
+  host TEXT NOT NULL DEFAULT '',
+  eventos TEXT NOT NULL,
+  segredo_nonce TEXT NOT NULL DEFAULT '',
+  segredo_cifrado TEXT NOT NULL DEFAULT '',
+  ativo INTEGER NOT NULL DEFAULT 1,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL,
+  FOREIGN KEY(ws) REFERENCES workspaces(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS i_webhook_destinos_ws ON webhook_destinos(ws, ativo);
+CREATE TABLE IF NOT EXISTS webhook_entregas(
+  id INTEGER PRIMARY KEY,
+  destino_id INTEGER NOT NULL,
+  ws TEXT NOT NULL,
+  evento_id TEXT NOT NULL,
+  tipo_evento TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pendente'
+    CHECK(status IN ('pendente','enviando','entregue','falhou')),
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  proxima_tentativa REAL NOT NULL,
+  lease_ate REAL,
+  ultimo_status_http INTEGER,
+  ultimo_erro TEXT,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL,
+  entregue_em TEXT,
+  UNIQUE(destino_id, evento_id),
+  FOREIGN KEY(destino_id) REFERENCES webhook_destinos(id) ON DELETE RESTRICT,
+  FOREIGN KEY(ws) REFERENCES workspaces(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS i_webhook_entregas_fila
+  ON webhook_entregas(status, proxima_tentativa, lease_ate);
+CREATE INDEX IF NOT EXISTS i_webhook_entregas_ws
+  ON webhook_entregas(ws, criado_em);
 CREATE TABLE IF NOT EXISTS documentos_fiscais (
   id INTEGER PRIMARY KEY, ws TEXT NOT NULL, envio_id INT NOT NULL,
   nome_arquivo TEXT, caminho_xml TEXT, sha256 TEXT NOT NULL,
@@ -430,6 +600,10 @@ with _lock:
                            ("integracao_eventos", "ator_nome TEXT"),
                            ("integracao_eventos", "ator_perfil TEXT"),
                            ("integracao_requisicoes", "tentativa_id TEXT"),
+                           ("integracao_requisicoes", "lease_expires_at REAL"),
+                           ("integracao_requisicoes", "heartbeat_em REAL"),
+                           ("webhook_destinos", "segredo_cifrado TEXT NOT NULL DEFAULT ''"),
+                           ("webhook_destinos", "host TEXT NOT NULL DEFAULT ''"),
                            ("usuarios", "conta_id TEXT"), ("workspaces", "conta_id TEXT"),
                            ("envios", "servidor TEXT"),
                            # Original criptografado; as colunas comuns ficam só com a cópia protegida.
