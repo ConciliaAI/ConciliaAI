@@ -20,7 +20,7 @@ export default function Login({ aoEntrar, cadastroAberto = true }) {
 
   useEffect(() => {
     if (!conviteToken) return
-    api.get('/api/convites/validar?token=' + encodeURIComponent(conviteToken))
+    api.post('/api/convites/validar', { token: conviteToken })
       .then(setConvite)
       .catch((err) => setErro(err.message))
   }, [conviteToken])
