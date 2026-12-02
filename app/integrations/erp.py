@@ -165,6 +165,19 @@ async def receber_documentos(
             registro = dict(existente)
             if registro["fingerprint"] != fingerprint or registro["status"] == "concluido":
                 return registro, False
+            if registro["status"] == "processando" and registro["lease_expires_at"] is None:
+                # Reserva criada por versão anterior, sem lease: revoga a posse antiga.
+                # O status e o fencing token impedem que um callback legado crie um envio depois disso.
+                conn.execute(
+                    """UPDATE integracao_requisicoes
+                       SET status='indeterminado', tentativa_id=NULL, atualizada_em=?
+                       WHERE integracao_id=? AND chave=? AND status='processando'
+                         AND lease_expires_at IS NULL""",
+                    (agora, integracao["id"], idempotency_key),
+                )
+                registro["status"] = "indeterminado"
+                registro["tentativa_id"] = None
+                return registro, False
             if registro["status"] == "processando":
                 if registro["envio_id"] is not None:
                     if registro["lease_expires_at"] is not None and registro["lease_expires_at"] <= agora_ts:
@@ -318,9 +331,10 @@ async def receber_documentos(
                 """UPDATE integracao_requisicoes
                    SET status='concluido', envio_id=?, resposta_status=?,
                        resposta_json=?, atualizada_em=?
-                   WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'""",
+                   WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'
+                     AND lease_expires_at>?""",
                 (envio_id, codigo_http, resposta_json, finalizado,
-                 integracao["id"], idempotency_key, tentativa_id),
+                 integracao["id"], idempotency_key, tentativa_id, time.time()),
             )
             if cur.rowcount != 1:
                 raise RuntimeError("Não foi possível finalizar a reserva idempotente.")
