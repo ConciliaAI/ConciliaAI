@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import auth, config, db
 from ..core.errors import ErrorCode
-from ..services.common import workspace_da_conta
+from ..services.workspace_acl import workspace_permitido
 from .error_handlers import error_payload, obter_ou_gerar_request_id
 from .rate_limit import consumir_limite
 
@@ -18,7 +18,7 @@ PUBLICAS = {"/api/login", "/api/estado", "/api/sair", "/api/contas"}
 
 # Separação entre empresas: tudo é negado, menos o que está nestas duas listas.
 # 1. Rotas sem um recurso no caminho: cada uma usa a conta de quem entrou (e não o que vem no pedido).
-SEM_RECURSO = {"/api/usuarios", "/api/clientes", "/api/integracoes", "/api/webhooks", "/api/sessao/status", "/api/sessao/renovar", "/api/sessao/encerrar-todas"}
+SEM_RECURSO = {"/api/usuarios", "/api/usuarios/workspaces", "/api/clientes", "/api/integracoes", "/api/webhooks", "/api/sessao/status", "/api/sessao/renovar", "/api/sessao/encerrar-todas"}
 # 2. Recursos: de qual workspace é cada um. Um tipo novo de rota precisa entrar aqui; senão, responde 404.
 _DONO = {
     "docs": "SELECT ws FROM docs WHERE id=?",
@@ -57,7 +57,7 @@ def _resolver_acesso(request: Request, caminho: str) -> tuple[int, str, ErrorCod
     # Recurso de outra empresa responde igual a um que não existe.
     if caminho not in SEM_RECURSO:
         ws = workspace_do_caminho(caminho)
-        if not ws or not workspace_da_conta(ws, conta):
+        if not ws or not workspace_permitido(u, ws):
             return 404, "Não encontrado.", ErrorCode.NOT_FOUND
     return None
 
