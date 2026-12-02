@@ -15,7 +15,7 @@ A aplicação distingue desenvolvimento, testes, demonstração e produção por
 2. `auth.entrar()` rejeita contas associadas a `conta_id='demo'`, mesmo que a senha tenha sido personalizada.
 3. Cookies assinados de sessões demonstrativas existentes são rejeitados quando o ambiente passa a produção.
 4. Acesso anônimo demonstrativo (`CONCILIA_ACESSO_LIVRE=1`) impede inicialização.
-5. A autenticação de **contas reais** continua disponível e as senhas não são modificadas automaticamente.
+5. Senhas demonstrativas conhecidas (`admin123`, `revisor123`, `operador123`) também são rejeitadas em contas reais, tanto no login quanto em novos cadastros.\n6. A autenticação de **contas reais com senhas próprias** continua disponível e as senhas não são modificadas automaticamente.
 
 **Configuração produtiva no `.env` (exemplo):**
 
