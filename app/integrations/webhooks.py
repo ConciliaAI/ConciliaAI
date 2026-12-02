@@ -18,6 +18,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 
 from .. import auth, cofre, db
+from ..api.schemas import CriarWebhookDestinoRequest
 
 router = APIRouter(prefix="/api/webhooks", tags=["Webhooks ERP"])
 EVENTOS = {
@@ -75,7 +76,8 @@ def _eventos(valor) -> list[str]:
 
 
 @router.post("")
-def criar_destino(request: Request, corpo: dict):
+def criar_destino(request: Request, corpo: CriarWebhookDestinoRequest):
+    corpo = corpo.model_dump()
     administrador = _admin(request)
     nome = corpo.get("nome")
     ws = corpo.get("workspace")
