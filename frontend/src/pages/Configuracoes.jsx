@@ -313,7 +313,11 @@ function Usuarios({ conta, eu, admin, avisar }) {
         )}
         <div className="grid gap-3 border-t border-borda pt-4">
           <label className="grid gap-1.5 text-sm font-medium">Gerenciar acesso por usuário
-            <select className={campo} value={selecionado} onChange={(e) => setSelecionado(e.target.value)}>
+            <select className={campo} value={selecionado} onChange={(e) => {
+              setSelecionado(e.target.value)
+              setPerfilNovo((lista || []).find((u) => u.usuario === e.target.value)?.perfil || 'operador')
+              setSenhaAdmin('')
+            }}>
               <option value="">Selecione um usuário</option>
               {(lista || []).map((u) => <option key={u.usuario} value={u.usuario}>{u.nome} · {u.usuario}</option>)}
             </select>
@@ -359,7 +363,7 @@ function Usuarios({ conta, eu, admin, avisar }) {
               <input className={campo} type="password" autoComplete="current-password"
                 value={senhaAdmin} onChange={(e) => setSenhaAdmin(e.target.value)} required />
             </label>
-            <button type="submit" className={botao}>Atualizar perfil e encerrar sessões</button>
+            <button type="submit" className={botao} disabled={perfilNovo === (lista || []).find((u) => u.usuario === selecionado)?.perfil}>Atualizar perfil e encerrar sessões</button>
           </form>
         )}
         <div className="grid gap-2 border-t border-borda pt-3">
