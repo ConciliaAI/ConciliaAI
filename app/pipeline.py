@@ -12,6 +12,7 @@ from . import analise, conciliacao, config, danfe, db, fiscal, ocr, originais, p
 from .domain.documentos import TIPO_COMPATIVEL, identificar_subtipo, verificar_integridade as integridade
 from .domain.estados import pode_retomar_envio
 from . import arquivos as armazenamento
+from .services import integridade_service
 from .config import ENVIOS, PAGINAS
 
 EXTS = (".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp")
@@ -132,6 +133,7 @@ def criar_envio(ws: str, arquivos: list[tuple[str, bytes]], origem: str, usuario
         seguro = f"{i:03d}_" + "".join(c if c.isalnum() or c in "._-" else "_" for c in Path(nome_arq).name)
         caminho = pasta / seguro
         armazenamento.gravar(caminho, conteudo)
+        integridade_service.registrar(ws, eid, str(caminho), nome_arq, conteudo)
         armazenamento.enviar(caminho)  # cópia do original no Storage (quando configurado)
         if seguro.lower().endswith(".zip"):
             try:
