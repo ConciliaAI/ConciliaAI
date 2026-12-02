@@ -318,10 +318,9 @@ async def receber_documentos(
                 """UPDATE integracao_requisicoes
                    SET status='concluido', envio_id=?, resposta_status=?,
                        resposta_json=?, atualizada_em=?
-                   WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'
-                     AND envio_id=?""",
+                   WHERE integracao_id=? AND chave=? AND tentativa_id=? AND status='processando'""",
                 (envio_id, codigo_http, resposta_json, finalizado,
-                 integracao["id"], idempotency_key, tentativa_id, envio_id),
+                 integracao["id"], idempotency_key, tentativa_id),
             )
             if cur.rowcount != 1:
                 raise RuntimeError("Não foi possível finalizar a reserva idempotente.")
