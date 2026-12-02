@@ -473,7 +473,8 @@ CREATE TABLE IF NOT EXISTS webhook_destinos(
   nome TEXT NOT NULL,
   url TEXT NOT NULL,
   eventos TEXT NOT NULL,
-  segredo_nonce TEXT NOT NULL,
+  segredo_nonce TEXT NOT NULL DEFAULT '',
+  segredo_cifrado TEXT NOT NULL DEFAULT '',
   ativo INTEGER NOT NULL DEFAULT 1,
   criado_em TEXT NOT NULL,
   atualizado_em TEXT NOT NULL,
@@ -600,6 +601,7 @@ with _lock:
                            ("integracao_requisicoes", "tentativa_id TEXT"),
                            ("integracao_requisicoes", "lease_expires_at REAL"),
                            ("integracao_requisicoes", "heartbeat_em REAL"),
+                           ("webhook_destinos", "segredo_cifrado TEXT NOT NULL DEFAULT ''"),
                            ("usuarios", "conta_id TEXT"), ("workspaces", "conta_id TEXT"),
                            ("envios", "servidor TEXT"),
                            # Original criptografado; as colunas comuns ficam só com a cópia protegida.
