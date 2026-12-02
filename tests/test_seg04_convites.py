@@ -26,13 +26,15 @@ def preparar():
 
 
 def convite(admin, ws=None, usuario=None, **opcoes):
-    return admin.post("/api/convites/criar", json={
+    dados = {
         "usuario": usuario or "conv_" + secrets.token_hex(5),
         "nome": "Pessoa convidada",
         "perfil": "operador",
         "workspaces": [ws] if ws else [],
-        "restrito": True, **opcoes,
-    })
+        "restrito": True,
+    }
+    dados.update(opcoes)
+    return admin.post("/api/convites/criar", json=dados)
 
 
 def test_convite_ativa_apenas_uma_vez_e_isola_ws(monkeypatch):
