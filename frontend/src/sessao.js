@@ -1,5 +1,5 @@
 // SEG.03b: sessão HttpOnly, sem tokens no armazenamento do navegador.
-import { api } from './api'
+import { api } from './api.js'
 
 const NOME_TRAVA = 'concilia:sessao:renovar'
 const NOME_CANAL = 'concilia:sessao:eventos'
