@@ -87,6 +87,12 @@ def ler_nfse_xml(conteudo: bytes) -> dict:
     bruto_liquido = _achar(raiz, ["vLiq", "ValorLiquidoNfse"])
     nota["valor_decimal"] = texto_dinheiro(bruto_total)
     nota["valor_liquido_decimal"] = texto_dinheiro(bruto_liquido)
+    # Compatibilidade externa: o número JSON também representa os centavos
+    # corretamente arredondados, embora continue sendo float para APIs legadas.
+    if nota["valor_decimal"] is not None:
+        nota["valor"] = float(nota["valor_decimal"])
+    if nota["valor_liquido_decimal"] is not None:
+        nota["valor_liquido"] = float(nota["valor_liquido_decimal"])
     if nota["competencia"] is None and nota["data_emissao"]:
         nota["competencia"] = nota["data_emissao"][:7]
     falta = [k for k in ("numero", "cnpj_prestador", "valor") if not nota[k]]
