@@ -338,11 +338,18 @@ def usuario_livre() -> dict | None:
 def usuario_da_requisicao(request: Request) -> dict | None:
     token = request.cookies.get(COOKIE)
     usuario = (_ler(token) if token else None) or usuario_livre()
-    # Impede que cookies emitidos antes da troca de ambiente continuem
-    # autenticando a conta de demonstração em produção.
-    if usuario and config.PRODUCAO and conta_do_usuario(usuario["usuario"]) == CONTA_DEMO:
+    if not usuario:
         return None
-    return usuario
+    # SEG.02: a permissão nunca vem do perfil gravado no cookie.
+    # Uma mudança/revogação no banco vale imediatamente para todas as rotas.
+    atual = db.q("SELECT usuario, nome, perfil, conta_id FROM usuarios WHERE usuario=?",
+                 (usuario["usuario"],), um=True)
+    if not atual or not atual["conta_id"] or (
+        config.PRODUCAO and atual["conta_id"] == CONTA_DEMO
+    ):
+        return None
+    return {**usuario, "nome": atual["nome"], "perfil": atual["perfil"],
+            "conta_id": atual["conta_id"]}
 
 
 def exigir(request: Request, perfil_minimo: str) -> dict:
