@@ -42,7 +42,7 @@ def _expiracao(valor):
 
 def _permissoes(valor):
     if valor is None:
-        return ["documents:write", "documents:read", "results:read"]
+        return ["documents:write", "results:read"]
     if not isinstance(valor, list) or not valor or any(not isinstance(p, str) for p in valor):
         raise HTTPException(400, "Informe uma lista não vazia de permissões.")
     if len(set(valor)) != len(valor) or not set(valor).issubset(PERMISSOES_VALIDAS):
