@@ -23,7 +23,7 @@ _pg_pool: queue.LifoQueue = queue.LifoQueue(maxsize=16)
 # Tabelas com id numérico gerado pelo banco: no Postgres o INSERT devolve o id com RETURNING.
 _COM_ID = {"tipos", "envios", "paginas", "docs", "eventos", "exemplos", "acessos", "arquivos", "fornecedores",
            "contratos", "aditivos", "notas", "divergencias", "trilha", "avisos", "integracoes", "integracao_eventos",
-           "integracao_requisicoes", "documentos_fiscais"}
+           "integracao_requisicoes", "documentos_fiscais", "webhook_destinos", "webhook_entregas"}
 
 
 @lru_cache(maxsize=2048)
@@ -466,6 +466,45 @@ CREATE TABLE IF NOT EXISTS api_rate_limits(
   atualizado_em INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS i_api_rate_limits_atualizado ON api_rate_limits(atualizado_em);
+-- Webhooks ERP: destinos por workspace e outbox durável de entregas.
+CREATE TABLE IF NOT EXISTS webhook_destinos(
+  id INTEGER PRIMARY KEY,
+  ws TEXT NOT NULL,
+  nome TEXT NOT NULL,
+  url TEXT NOT NULL,
+  eventos TEXT NOT NULL,
+  segredo_nonce TEXT NOT NULL,
+  ativo INTEGER NOT NULL DEFAULT 1,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL,
+  FOREIGN KEY(ws) REFERENCES workspaces(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS i_webhook_destinos_ws ON webhook_destinos(ws, ativo);
+CREATE TABLE IF NOT EXISTS webhook_entregas(
+  id INTEGER PRIMARY KEY,
+  destino_id INTEGER NOT NULL,
+  ws TEXT NOT NULL,
+  evento_id TEXT NOT NULL,
+  tipo_evento TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pendente'
+    CHECK(status IN ('pendente','enviando','entregue','falhou')),
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  proxima_tentativa REAL NOT NULL,
+  lease_ate REAL,
+  ultimo_status_http INTEGER,
+  ultimo_erro TEXT,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL,
+  entregue_em TEXT,
+  UNIQUE(destino_id, evento_id),
+  FOREIGN KEY(destino_id) REFERENCES webhook_destinos(id) ON DELETE RESTRICT,
+  FOREIGN KEY(ws) REFERENCES workspaces(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS i_webhook_entregas_fila
+  ON webhook_entregas(status, proxima_tentativa, lease_ate);
+CREATE INDEX IF NOT EXISTS i_webhook_entregas_ws
+  ON webhook_entregas(ws, criado_em);
 CREATE TABLE IF NOT EXISTS documentos_fiscais (
   id INTEGER PRIMARY KEY, ws TEXT NOT NULL, envio_id INT NOT NULL,
   nome_arquivo TEXT, caminho_xml TEXT, sha256 TEXT NOT NULL,
