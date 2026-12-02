@@ -146,7 +146,8 @@ cd ..
 - `POST /api/usuarios/perfil` exige conta administradora, **senha administrativa atual** e usuário pertencente à mesma empresa. Não permite mudar o próprio perfil; ao alterar outro usuário, invalida todas as sessões existentes desse usuário. O admin mantém acesso integral da conta conforme SEG.02.
 - O cadastro direto legado por `POST /api/usuarios` permanece apenas para desenvolvimento/testes; **em produção é bloqueado** e deve ser substituído por convite.
 - `GET /api/convites/validar` e `POST /api/convites/ativar` são públicos e sujeitos a limite de requisições específico. `POST /api/convites/criar`, listagem/revogação e alteração de perfis exigem RBAC de administrador.
-- Convites não são enviados por e-mail por não existir integração de entrega verificada. O token aparece apenas no link do navegador (fragmento `#`) e nos corpos JSON de validação/ativação, não em URL de API, listagem posterior ou registro persistido.
+- Os eventos `convite.criado`, `convite.ativado`, `convite.revogado` e `perfil.alterado` são registrados em `auditoria_seguranca` dentro das mesmas transações. A tabela inclui conta, ator, alvo, momento e perfis envolvidos, **sem tokens ou senhas**.
+- Convites não são enviados por e-mail por não existir integração de entrega verificada. O token aparece apenas no link do navegador (fragmento `#`) e nos corpos JSON de validação/ativação, não em URL de API, listagem posterior, registro persistido ou na trilha de auditoria.
 
 ### Validar SEG.04 no Windows
 
