@@ -133,7 +133,7 @@ def listar_convites(conta_id: str) -> list[dict]:
                 (conta_id,))
 
 
-def revogar_convite(administrador: dict, token: str) -> None:
+def revogar_convite(administrador: dict, usuario: str) -> None:
     alteradas = db.alterar("""UPDATE convites_usuarios SET revogado_em=?
         WHERE token_hash=? AND conta_id=? AND consumido_em IS NULL
           AND revogado_em IS NULL""",
