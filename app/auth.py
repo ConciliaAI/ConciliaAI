@@ -40,6 +40,22 @@ SENHAS_DEMONSTRACAO = frozenset({"admin123", "revisor123", "operador123"})
 
 COOKIE = "concilia_sessao"
 DURACAO = 12 * 3600
+RENOVAR_APOS = 10 * 3600
+LIMITE_ABSOLUTO = 24 * 3600
+
+
+def _agora_sessao() -> float:
+    return time.time()
+
+
+def _inicio_sessao(dados: dict) -> float:
+    """Cookies antigos tinham apenas expiração de 12 horas."""
+    return float(dados.get("inicio", float(dados["exp"]) - DURACAO))
+
+
+def _fim_absoluto(dados: dict) -> float:
+    return min(float(dados.get("abs_exp", _inicio_sessao(dados) + LIMITE_ABSOLUTO)),
+               _inicio_sessao(dados) + LIMITE_ABSOLUTO)
 
 
 def _segredo() -> bytes:
@@ -136,11 +152,44 @@ def _versao_sessao(usuario: str) -> int:
     return int(r["versao"]) if r else 0
 
 
-def sessao_para(publico: dict) -> str:
-    """Token assinado com versão que permite revogação global por usuário."""
-    return _assinar({**publico, "exp": time.time() + DURACAO,
+def sessao_para(publico: dict, *, inicio: float | None = None) -> str:
+    """Expiração deslizante de 12h sem ultrapassar 24h desde o login inicial."""
+    agora = _agora_sessao()
+    inicio = agora if inicio is None else inicio
+    fim = inicio + LIMITE_ABSOLUTO
+    if agora >= fim:
+        raise AuthenticationError("Prazo máximo da sessão encerrado. Entre novamente.",
+                                  code=ErrorCode.AUTH_REQUIRED)
+    return _assinar({**publico, "inicio": inicio, "emitido_em": agora,
+                    "abs_exp": fim, "exp": min(agora + DURACAO, fim),
                     "sid": secrets.token_hex(16),
                     "sv": _versao_sessao(publico["usuario"])})
+
+
+def metadados_sessao(token: str) -> dict:
+    """Prazos públicos, nunca retorna cookie ou SID."""
+    dados = _ler(token)
+    if not dados:
+        raise AuthenticationError("Sessão inválida ou expirada.", code=ErrorCode.AUTH_REQUIRED)
+    return {"expira_em": dados["exp"],
+            "renovar_em": float(dados.get("emitido_em", _inicio_sessao(dados))) + RENOVAR_APOS,
+            "limite_absoluto_em": _fim_absoluto(dados)}
+
+
+def status_sessao(request: Request) -> dict:
+    token = request.cookies.get(COOKIE)
+    dados = _ler(token) if token else None
+    if not dados:
+        raise AuthenticationError("Sessão inválida.", code=ErrorCode.AUTH_REQUIRED)
+    conta = conta_do_usuario(dados["usuario"])
+    if not conta or (config.PRODUCAO and conta == CONTA_DEMO):
+        raise AuthenticationError("Sessão inválida.", code=ErrorCode.AUTH_REQUIRED)
+    return metadados_sessao(token)
+
+
+def max_age_cookie(token: str) -> int:
+    prazo = metadados_sessao(token)["expira_em"]
+    return max(1, min(DURACAO, int(prazo - _agora_sessao() + 0.999)))
 
 
 def encerrar_todas_sessoes(usuario: str) -> None:
@@ -176,7 +225,7 @@ def _ler(token: str) -> dict | None:
     if not hmac.compare_digest(certo, assinatura):
         return None
     dados = json.loads(base64.urlsafe_b64decode(corpo.encode()))
-    if dados.get("exp", 0) <= time.time():
+    if dados.get("exp", 0) <= _agora_sessao() or _fim_absoluto(dados) <= _agora_sessao():
         return None
     if not dados.get("usuario") or dados.get("sv", 0) != _versao_sessao(dados["usuario"]):
         return None
@@ -264,7 +313,7 @@ def renovar_sessao(request: Request) -> str:
         )
         if cur.rowcount != 1:
             raise AuthenticationError("Sessão já renovada ou encerrada.", code=ErrorCode.AUTH_REQUIRED)
-        return sessao_para(dict(atual))
+        return sessao_para(dict(atual), inicio=_inicio_sessao(dados))
 
     return db.transacao(rotacionar)
 
