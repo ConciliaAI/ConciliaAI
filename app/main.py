@@ -38,6 +38,8 @@ _destacar = documento_service.destacar_trecho
 
 @asynccontextmanager
 async def vida(application: FastAPI):
+    if config.PRODUCAO and config.ACESSO_LIVRE:
+        raise RuntimeError("CONCILIA_ACESSO_LIVRE deve ser 0 em produção.")
     originais.conferir_chave()  # sem a chave certa, o sistema não abre
     seed.semear()
     auth.criar_usuarios_padrao()
