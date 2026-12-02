@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
+import { criarGerenciadorSessao } from './sessao'
 import BarraTopo from './components/BarraTopo'
 import MenuLateral from './components/MenuLateral'
 import Ajuda from './pages/Ajuda'
@@ -32,6 +33,7 @@ export default function App() {
   const [escolhido, setEscolhido] = useState(lerWs)
   const [menuAberto, setMenuAberto] = useState(false)
   const [busca, setBusca] = useState('')
+  const gerenciadorSessao = useRef(null)
 
   const carregar = useCallback(async () => {
     try {
@@ -42,6 +44,21 @@ export default function App() {
   }, [])
 
   useEffect(() => { carregar() }, [carregar])
+  // Acesso livre demonstrativo não possui cookie para renovar.
+  useEffect(() => {
+    if (!estado?.usuario || estado.acesso_livre) return undefined
+    const gerenciador = criarGerenciadorSessao({
+      aoExpirar: () => setEstado((anterior) => ({
+        ...anterior, usuario: null, conta: null, clientes: [],
+      })),
+    })
+    gerenciadorSessao.current = gerenciador
+    gerenciador.iniciar()
+    return () => {
+      gerenciador.parar()
+      if (gerenciadorSessao.current === gerenciador) gerenciadorSessao.current = null
+    }
+  }, [estado?.usuario?.usuario, estado?.acesso_livre]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const mudou = () => { setRota(rotaAtual()); setMenuAberto(false) }
     window.addEventListener('hashchange', mudou)
@@ -81,7 +98,15 @@ export default function App() {
   useEffect(() => { if (estado?.usuario) api.get('/api/estado').then(setEstado).catch(() => {}) }, [rota]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function sair() {
-    await api.post('/api/sair').catch(() => {})
+    try {
+      await api.post('/api/sair')
+    } catch (erro) {
+      if (erro.status !== 401) {
+        window.alert('Não foi possível encerrar a sessão. Verifique sua conexão e tente novamente.')
+        return
+      }
+    }
+    gerenciadorSessao.current?.avisarSaida()
     setEstado({ usuario: null })
   }
 
