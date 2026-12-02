@@ -23,7 +23,7 @@ _trava_limpeza = threading.Lock()
 _ultima_limpeza = 0
 
 LIMITES = {
-    "login": 10,
+    "login": 60,
     "cadastro": 5,
     "erp": 60,
     "api": 120,
