@@ -22,6 +22,16 @@ PERFIS_CONVIDAVEIS = frozenset({"operador", "revisor"})
 PERFIS = frozenset({"operador", "revisor", "admin"})
 
 
+def _auditar(conta_id: str, acao: str, ator: str, alvo: str,
+             perfil_anterior: str | None = None, perfil_novo: str | None = None) -> None:
+    """Registra o evento no mesmo contexto transacional, sem credenciais."""
+    db.x("""INSERT INTO auditoria_seguranca
+         (id, conta_id, acao, ator, alvo, perfil_anterior, perfil_novo, quando)
+         VALUES(?,?,?,?,?,?,?,?)""",
+         (secrets.token_hex(16), conta_id, acao, ator, alvo,
+          perfil_anterior, perfil_novo, time.time()))
+
+
 def _hash(token: str) -> str:
     if not isinstance(token, str) or len(token) > 256:
         raise DomainValidationError("Convite inválido.")
@@ -67,6 +77,8 @@ def criar_convite(administrador: dict, dados: dict) -> dict:
             (_hash(token), administrador["conta_id"], usuario, nome, perfil,
              json.dumps(workspaces), int(restrito), administrador["usuario"],
              agora, agora + PRAZO_CONVITE))
+        _auditar(administrador["conta_id"], "convite.criado",
+                 administrador["usuario"], usuario, perfil_novo=perfil)
     db.transacao(gravar)
     return {"token": token, "usuario": usuario, "nome": nome, "perfil": perfil,
             "expira_em": agora + PRAZO_CONVITE}
@@ -123,6 +135,8 @@ def ativar_convite(token: str, senha: str) -> dict:
         # Política pré-configurada impede exposição inicial a outros workspaces.
         atualizar_politica(convite["conta_id"], convite["usuario"],
                           bool(convite["restrito"]), workspaces)
+        _auditar(convite["conta_id"], "convite.ativado",
+                 convite["usuario"], convite["usuario"], perfil_novo=convite["perfil"])
         return {"usuario": convite["usuario"], "nome": convite["nome"],
                 "perfil": convite["perfil"]}
     return db.transacao(gravar)
@@ -135,12 +149,16 @@ def listar_convites(conta_id: str) -> list[dict]:
 
 
 def revogar_convite(administrador: dict, usuario: str) -> None:
-    alteradas = db.alterar("""UPDATE convites_usuarios SET revogado_em=?
-        WHERE usuario=? AND conta_id=? AND consumido_em IS NULL
-          AND revogado_em IS NULL""",
-        (time.time(), usuario, administrador["conta_id"]))
-    if alteradas != 1:
-        raise ResourceNotFoundError("Convite não encontrado ou já encerrado.")
+    def gravar(_conn):
+        alteradas = db.alterar("""UPDATE convites_usuarios SET revogado_em=?
+            WHERE usuario=? AND conta_id=? AND consumido_em IS NULL
+              AND revogado_em IS NULL""",
+            (time.time(), usuario, administrador["conta_id"]))
+        if alteradas != 1:
+            raise ResourceNotFoundError("Convite não encontrado ou já encerrado.")
+        _auditar(administrador["conta_id"], "convite.revogado",
+                 administrador["usuario"], usuario)
+    db.transacao(gravar)
 
 
 def alterar_perfil(administrador: dict, usuario: str, perfil: str, senha_admin: str) -> dict:
@@ -167,5 +185,7 @@ def alterar_perfil(administrador: dict, usuario: str, perfil: str, senha_admin: 
                    (perfil, usuario, administrador["conta_id"]))
         # Alteração de privilégios não conserva sessões ou cookies anteriores.
         auth.encerrar_todas_sessoes(usuario)
+        _auditar(administrador["conta_id"], "perfil.alterado",
+                 administrador["usuario"], usuario, alvo["perfil"], perfil)
         return {"usuario": usuario, "perfil": perfil}
     return db.transacao(gravar)
