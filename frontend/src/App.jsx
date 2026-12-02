@@ -121,6 +121,19 @@ export default function App() {
       </div>
     )
   }
+  if (estado.usuario && window.location.hash.startsWith('#convite=')) {
+    return (
+      <div className="grid min-h-screen place-items-center p-6">
+        <div className="grid max-w-md gap-4 rounded-2xl border border-borda p-8">
+          <h1 className="text-2xl font-bold">Ativar convite</h1>
+          <p className="text-apoio">Você está conectado como @{estado.usuario.usuario}. Saia desta conta antes de ativar o convite de outra pessoa.</p>
+          <button className="rounded-xl bg-confere p-3 font-bold text-white" onClick={sair}>
+            Sair e ativar convite
+          </button>
+        </div>
+      </div>
+    )
+  }
   if (!estado.usuario) return <Login aoEntrar={carregar} cadastroAberto={estado.cadastro_aberto} />
 
   const perfil = estado.usuario.perfil
