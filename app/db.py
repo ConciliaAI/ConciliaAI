@@ -411,6 +411,13 @@ CREATE TABLE IF NOT EXISTS convites_usuarios(
   FOREIGN KEY(conta_id) REFERENCES contas(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS i_convites_usuarios_conta ON convites_usuarios(conta_id);
+CREATE TABLE IF NOT EXISTS auditoria_seguranca(
+  id TEXT PRIMARY KEY, conta_id TEXT NOT NULL,
+  acao TEXT NOT NULL, ator TEXT NOT NULL, alvo TEXT NOT NULL,
+  perfil_anterior TEXT, perfil_novo TEXT, quando REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS i_auditoria_seguranca_conta ON auditoria_seguranca(conta_id, quando);
+
 -- Conciliação: a nota fiscal é o centro; contratos e aditivos são a referência.
 CREATE TABLE IF NOT EXISTS fornecedores(
   id INTEGER PRIMARY KEY, ws TEXT, cnpj TEXT, nome TEXT, criado_em TEXT, UNIQUE(ws, cnpj));
