@@ -26,6 +26,7 @@ LIMITES = {
     "login": 60,
     "cadastro": 5,
     "ativar_convite": 10,
+    "alterar_perfil": 10,
     "erp": 60,
     "api": 120,
 }
