@@ -22,6 +22,16 @@ A chave de acesso fiscal pode conter CNPJ e deve ser tratada como dado empresari
 
 Os endpoints exigem TLS na implantação e não substituem política de retenção de dados e acesso aos resultados.
 
+## Adaptadores ERP
+
+A API ERP v1 utiliza o adaptador interno `generico` para serializar os resultados canônicos do ConciliaAI em JSON. O adaptador atua na saída de resultados e mantém o contrato público v1; não altera o pipeline de ingestão, OCR, classificação ou conciliação.
+
+O contrato interno está em `app/integrations/adapters/base.py`. O adaptador genérico está em `generico.py` e é selecionado pelo registro explícito em `registry.py`. O registro aceita apenas adaptadores incluídos pelo código da aplicação; o cliente ERP não pode informar um módulo Python, classe ou URL para carregar código dinamicamente.
+
+A serialização usa listas permitidas de campos por tipo de resultado. Campos internos ou não previstos, como conteúdo XML bruto, CPF e caminhos de armazenamento, não são propagados automaticamente. A autorização `results:read` continua sendo exigida antes da consulta e o workspace continua vindo exclusivamente da credencial.
+
+**Limitação da versão atual:** o adaptador genérico é o único implementado e conectado à API. Ainda não existem conectores específicos para TOTVS, SAP, Oracle ou outros fabricantes, nem sincronização de saída autenticada com esses sistemas. Cada futuro adaptador específico deverá mapear o contrato canônico para o formato do fornecedor, ter testes de contrato e ser registrado explicitamente; não deverá contornar autenticação, escopos, isolamento ou auditoria.
+
 ## Idempotência e recuperação
 
 `Idempotency-Key` identifica um pedido por integração. Cada execução nova recebe `tentativa_id` UUID no banco; o vínculo do envio, a conclusão e o registro de falha exigem a mesma identidade. Uma execução antiga não pode vincular o envio a uma reserva recriada com a mesma chave.
