@@ -132,11 +132,23 @@ def test_sem_login_nada_responde(vitima, metodo, caminho):
         assert _pedir(c, metodo, _trocar(caminho, valor)).status_code == 401
 
 
-@pytest.mark.parametrize("caminho", sorted(SEM_RECURSO))
+@pytest.mark.parametrize("caminho", sorted(SEM_RECURSO - {"/api/usuarios/workspaces"}))
 def test_listas_gerais_so_trazem_a_propria_empresa(vitima, fora, caminho):
     r = fora.get(caminho)
     assert r.status_code in (200, 404, 405)
     assert vitima["marca"] not in r.text and vitima["login"] not in r.text and vitima["ws"] not in r.text
+
+
+def test_consulta_politica_workspace_nao_revela_usuario_de_outra_empresa(vitima, fora):
+    """Consulta válida deve chegar à ACL: 404, não 422 por falta de parâmetro."""
+    r = fora.get("/api/usuarios/workspaces", params={"usuario": vitima["login"]})
+    assert r.status_code == 404, r.text
+    assert vitima["marca"] not in r.text and vitima["login"] not in r.text and vitima["ws"] not in r.text
+
+
+def test_consulta_politica_workspace_sem_usuario_e_rejeitada(fora):
+    """Sem parâmetro obrigatório, a validação HTTP responde 422."""
+    assert fora.get("/api/usuarios/workspaces").status_code == 422
 
 
 def test_integracao_nao_pode_ser_criada_no_workspace_de_outra_empresa(vitima, fora):
