@@ -11,6 +11,10 @@ from ..core.errors import AuthorizationError
 # O middleware continua responsável pelo isolamento conta/workspace.
 OPERACOES: dict[str, frozenset[str]] = {
     "usuarios.criar": frozenset({"admin"}),
+    "usuarios.convites.criar": frozenset({"admin"}),
+    "usuarios.convites.listar": frozenset({"admin"}),
+    "usuarios.convites.revogar": frozenset({"admin"}),
+    "usuarios.perfil.alterar": frozenset({"admin"}),
     "usuarios.listar": frozenset({"admin"}),
     "usuarios.workspaces.ler": frozenset({"admin"}),
     "usuarios.workspaces.gerenciar": frozenset({"admin"}),
