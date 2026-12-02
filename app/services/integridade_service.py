@@ -9,12 +9,14 @@ from __future__ import annotations
 import hashlib
 
 from .. import db
+from .. import arquivos as armazenamento
 from ..core.errors import DomainValidationError
 
 
 def registrar(ws: str, envio_id: int, caminho: str, nome: str, conteudo: bytes) -> dict:
     if not isinstance(conteudo, bytes):
         raise TypeError("Conteúdo original precisa estar em bytes.")
+    caminho = armazenamento.chave(caminho) or caminho
     sha = hashlib.sha256(conteudo).hexdigest()
     tamanho = len(conteudo)
     def gravar(_conn):
@@ -36,6 +38,7 @@ def conferir(caminho: str, conteudo: bytes) -> bool:
     Falha fechada caso o hash ou tamanho não corresponda, inclusive após leitura
     do Storage e decifragem. Não registra dados sigilosos no erro.
     """
+    caminho = armazenamento.chave(caminho) or caminho
     m = db.q("SELECT sha256,tamanho FROM manifestos_originais WHERE caminho=?",
              (caminho,), um=True)
     if m is None:
