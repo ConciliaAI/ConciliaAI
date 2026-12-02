@@ -9,9 +9,9 @@ Branch de trabalho: `feature/seguranca-e-engenharia-de-dados`, originada da `dev
 | SEG.03b — renovação de sessão e revogação ampliada | Renovação após 10h e limite absoluto de 24h implementados; aguardando homologação e testes | `tests/test_seg03_automatico.py`, `frontend/src/sessao.test.js` |
 | SEG.02 — matriz RBAC / operações e workspace | Duas fases implementadas; execução e homologação da fase 2 pendentes | `tests/test_seg02_rbac.py`, `tests/test_seg02_workspaces.py`, `tests/test_isolamento.py` |
 | SEG.04 — cadastros, convites e escalonamento de perfil | Implementado; aguardando testes e homologação | `tests/test_seg04_convites.py` |
-| DADOS.01 — rastreabilidade e preservação de originais | A auditar | Testes futuros |
-| DADOS.02 — modelo canônico de dados fiscais | Pendente | Testes futuros |
-| DADOS.03 — valores monetários em Decimal | Pendente | Testes futuros |
+| DADOS.01 — rastreabilidade e preservação de originais | Implementação inicial; testes locais pendentes | `tests/test_dados_01_02_03.py` |
+| DADOS.02 — modelo canônico de dados fiscais | Implementação inicial; testes locais pendentes | `tests/test_dados_01_02_03.py` |
+| DADOS.03 — valores monetários em Decimal | Implementação inicial; testes locais pendentes | `tests/test_dados_01_02_03.py` |
 
 ## SEG.03a — proteção CSRF de cookies
 
@@ -162,3 +162,43 @@ cd ..
 ```
 
 Em homologação manual: gerar convite para operador em workspace restrito, copiar o link, abrir em janela anônima, escolher senha, entrar e validar `404` para clientes não vinculados. Conferir convite expirado/revogado, revogação do próprio convite e mudança de perfil com senha administrativa. A `develop` não deve ser alterada antes da aprovação.
+
+
+## Engenharia de Dados — DADOS.01, DADOS.02 e DADOS.03
+
+Implementadas conjuntamente na branch de segurança, **sem merge em develop e sem migração destrutiva**.
+
+### DADOS.01 — rastreabilidade de arquivos originais
+
+- Novos arquivos recebidos em `pipeline.criar_envio` recebem registro em `manifestos_originais`, após gravação cifrada: `workspace`, `envio_id`, nome, caminho relativo portátil, hash SHA-256 dos **bytes originais decifrados**, tamanho e instante.
+- Em `arquivos.ler`, arquivos com manifesto recebem comparação de hash e tamanho **após** a decifragem AES-GCM, com bloqueio caso haja divergência.
+- A tabela é append-only com triggers no SQLite e PostgreSQL (sem UPDATE/DELETE). Não há migração automática de hash dos arquivos legados; eles permanecem legíveis e não são falsamente classificados como verificados.
+- **Limite de escopo:** o manifesto não garante cópia imutável externa, retenção legal, prova de tempo confiável nem restauração automática de arquivo ausente. Essas características precisam de infraestrutura ou política de retenção adicional.
+
+### DADOS.02 — padronização canônica
+
+- Modelo canônico puro `app/domain/canonico.py`, versão `1.0`, com campos estáveis de família/modelo/número/data/chave, participantes, valores textuais, proveniência disponível, hash de origem quando disponível e avisos.
+- Serviço `app/services/canonico_service.py` persiste em `registros_canonicos` com identificação por tabela de origem e id e verificação de pertencimento ao workspace. Os dados fornecidos à visão são previamente mascarados/protegidos.
+- Novas NFS-e, notas DF-e 55/65/57, contratos e aditivos são registrados durante ingestão. Não são alterados os parsers originais nem o formato atual das respostas da API. O registro canônico não deve incluir XML bruto ou campos originais cifrados.
+- **Limite:** não há backfill histórico nem revisão completa de todos os campos fiscais específicos por modelo; estruturas extensas permanecem na representação fiscal original.
+
+### DADOS.03 — matemática monetária
+
+- `app/domain/monetario.py` usa `Decimal(str(valor))`, `ROUND_HALF_UP` e escala de centavos para operação e tolerância; a regra `avaliar_nota` usa essa aritmética no lugar de operações entre floats.
+- Novos registros em `notas`, `contratos` e `aditivos` preservam adicionalmente valores `*_decimal TEXT`, sem remover `REAL`. Na leitura, o núcleo prioriza os valores textuais exatos, com fallback para dados legados.
+- A API permanece compatível com clientes atuais, inclusive planilhas e ERP, sem prometer que um float já arredondado poderá ser recuperado exatamente no passado.
+- **Limite:** a ingestão legada de NFS-e ainda converte valores via float antes de persistir a sombra textual; para precisão fiscal integral desde os bytes XML, o parser original deve passar a conservar o valor textual na origem em uma evolução posterior.
+
+### Testes e validação necessários
+
+```bat
+git pull --ff-only origin feature/seguranca-e-engenharia-de-dados
+.\\.venv\\Scripts\\python.exe -m pytest -q tests/test_dados_01_02_03.py tests/test_conciliacao.py tests/test_parsers_fiscais.py tests/test_arquivos.py
+.\\.venv\\Scripts\\python.exe -m pytest -q tests
+cd frontend
+npm test
+npm run build
+cd ..
+```
+
+Validar também uma ingestão real ou sintética de NFS-e e NF-e, conferência centavo a centavo e um arquivo original intencionalmente modificado em ambiente de testes. Fazer backup antes de qualquer ensaio com banco de produção. **Nenhuma etapa de DADOS está homologada em produção.**
