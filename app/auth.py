@@ -35,6 +35,9 @@ from .domain.estados import (
 )
 from .seed import CONTA_DEMO
 
+# Senhas legadas de demonstração não podem ser usadas por contas reais em produção.
+SENHAS_DEMONSTRACAO = frozenset({"admin123", "revisor123", "operador123"})
+
 COOKIE = "concilia_sessao"
 DURACAO = 12 * 3600
 
@@ -95,6 +98,8 @@ def validar_usuario(usuario, nome, senha, perfil="operador") -> tuple[str, str]:
         raise DomainValidationError("Informe o nome da pessoa.")
     if len(senha) < 8:
         raise DomainValidationError("A senha precisa ter pelo menos 8 caracteres.")
+    if config.PRODUCAO and senha in SENHAS_DEMONSTRACAO:
+        raise DomainValidationError("Não é permitido usar uma senha demonstrativa em produção.")
     if perfil not in PERFIS:
         raise DomainValidationError("Perfil inválido.")
     if db.q("SELECT 1 FROM usuarios WHERE usuario=?", (usuario,)):
@@ -183,7 +188,9 @@ def entrar(usuario, senha) -> tuple[str, dict]:
             espera = int(BLOQUEIO_SEGUNDOS - (agora - recentes[0])) // 60 + 1
             raise RateLimitError(f"Muitas tentativas erradas. Tente de novo em {espera} min.")
     u = db.q("SELECT * FROM usuarios WHERE usuario=?", (usuario,), um=True)
-    if not u or (config.PRODUCAO and u["conta_id"] == CONTA_DEMO) or not confere_senha(senha, u["senha_hash"]):
+    if not u or (config.PRODUCAO and (
+        u["conta_id"] == CONTA_DEMO or senha in SENHAS_DEMONSTRACAO
+    )) or not confere_senha(senha, u["senha_hash"]):
         with _trava_login:
             atual = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
             _erros_login[usuario] = [*atual, agora]
