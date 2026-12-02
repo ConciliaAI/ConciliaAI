@@ -418,6 +418,21 @@ CREATE TABLE IF NOT EXISTS auditoria_seguranca(
 );
 CREATE INDEX IF NOT EXISTS i_auditoria_seguranca_conta ON auditoria_seguranca(conta_id, quando);
 
+-- DADOS.01: manifesto de integridade sobre bytes originais, por caminho interno.
+CREATE TABLE IF NOT EXISTS manifestos_originais(
+  caminho TEXT PRIMARY KEY, ws TEXT NOT NULL, envio_id INT NOT NULL,
+  nome TEXT NOT NULL, sha256 TEXT NOT NULL, tamanho INTEGER NOT NULL,
+  criado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS i_manifestos_envio ON manifestos_originais(ws, envio_id);
+-- DADOS.02: representação canônica aditiva, preserva as tabelas e parsers atuais.
+CREATE TABLE IF NOT EXISTS registros_canonicos(
+  origem_tabela TEXT NOT NULL, origem_id INTEGER NOT NULL,
+  ws TEXT NOT NULL, versao TEXT NOT NULL,
+  dados_json TEXT NOT NULL, criado_em TEXT NOT NULL,
+  PRIMARY KEY(origem_tabela, origem_id)
+);
+CREATE INDEX IF NOT EXISTS i_canonicos_ws ON registros_canonicos(ws, origem_tabela);
 -- Conciliação: a nota fiscal é o centro; contratos e aditivos são a referência.
 CREATE TABLE IF NOT EXISTS fornecedores(
   id INTEGER PRIMARY KEY, ws TEXT, cnpj TEXT, nome TEXT, criado_em TEXT, UNIQUE(ws, cnpj));
@@ -642,6 +657,9 @@ with _lock:
                            ("webhook_destinos", "host TEXT NOT NULL DEFAULT ''"),
                            ("usuarios", "conta_id TEXT"), ("workspaces", "conta_id TEXT"),
                            ("envios", "servidor TEXT"),
+                           ("notas", "valor_decimal TEXT"), ("notas", "valor_liquido_decimal TEXT"),
+                           ("contratos", "valor_mensal_decimal TEXT"), ("contratos", "valor_total_decimal TEXT"),
+                           ("aditivos", "valor_adicional_decimal TEXT"),
                            # Original criptografado; as colunas comuns ficam só com a cópia protegida.
                            ("paginas", "privado TEXT"), ("docs", "privado TEXT"), ("notas", "privado TEXT"),
                            ("documentos_fiscais", "privado TEXT"),
