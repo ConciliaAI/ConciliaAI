@@ -208,28 +208,58 @@ function Tipos({ ws, dados, admin, recarregar, avisar }) {
 // ------------------------------------------------------------------ Usuários da conta
 function Usuarios({ conta, eu, admin, avisar }) {
   const [lista, setLista] = useState(null)
-  const [form, setForm] = useState({ nome: '', usuario: '', senha: '', perfil: 'operador' })
+  const [form, setForm] = useState({ nome: '', usuario: '', perfil: 'operador', restrito: true, workspaces: [] })
+  const [linkConvite, setLinkConvite] = useState('')
+  const [convites, setConvites] = useState([])
+  const [senhaAdmin, setSenhaAdmin] = useState('')
+  const [perfilNovo, setPerfilNovo] = useState('operador')
   const [enviando, setEnviando] = useState(false)
   const [selecionado, setSelecionado] = useState('')
   const [politica, setPolitica] = useState(null)
   const [workspaces, setWorkspaces] = useState([])
   const [salvandoAcesso, setSalvandoAcesso] = useState(false)
-  const carregar = useCallback(() => api.get('/api/usuarios').then(setLista).catch(() => setLista([])), [])
+  const carregar = useCallback(async () => {
+    try { setLista(await api.get('/api/usuarios')) } catch { setLista([]) }
+    try { setConvites(await api.get('/api/convites')) } catch { setConvites([]) }
+  }, [])
   useEffect(() => { if (admin) carregar() }, [admin, carregar])
 
   async function cadastrar(e) {
     e.preventDefault()
     setEnviando(true)
+    setLinkConvite('')
     try {
-      const u = await api.post('/api/usuarios', form)
-      avisar(`${u.nome} pode entrar com o usuário “${u.usuario}”.`)
-      setForm({ nome: '', usuario: '', senha: '', perfil: 'operador' })
+      const convite = await api.post('/api/convites/criar', form)
+      const url = window.location.origin + window.location.pathname + '#convite=' + encodeURIComponent(convite.token)
+      setLinkConvite(url)
+      avisar('Convite criado. Copie o link agora: por segurança ele não será exibido novamente.')
+      setForm({ nome: '', usuario: '', perfil: 'operador', restrito: true, workspaces: [] })
       await carregar()
     } catch (err) {
       avisar(err.message, true)
     } finally {
       setEnviando(false)
     }
+  }
+
+  async function revogarConvite(usuario) {
+    try {
+      await api.post('/api/convites/revogar', { usuario })
+      avisar('Convite revogado.')
+      await carregar()
+    } catch (err) { avisar(err.message, true) }
+  }
+
+  async function mudarPerfil(e) {
+    e.preventDefault()
+    try {
+      await api.post('/api/usuarios/perfil', {
+        usuario: selecionado, perfil: perfilNovo, senha_admin: senhaAdmin,
+      })
+      setSenhaAdmin('')
+      avisar('Perfil alterado. Sessões antigas do usuário foram encerradas.')
+      await carregar()
+    } catch (err) { avisar(err.message, true) }
   }
 
   useEffect(() => {
@@ -319,13 +349,35 @@ function Usuarios({ conta, eu, admin, avisar }) {
             </form>
           )}
         </div>
+        {selecionado && selecionado !== eu.usuario && (
+          <form className="grid gap-2 border-t border-borda pt-3" onSubmit={mudarPerfil}>
+            <p className="text-sm font-bold">Alterar perfil de @{selecionado}</p>
+            <select className={campo} value={perfilNovo} onChange={(e) => setPerfilNovo(e.target.value)}>
+              {Object.entries(PERFIS).map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
+            </select>
+            <label className="grid gap-1 text-sm">Confirme sua senha de administrador
+              <input className={campo} type="password" autoComplete="current-password"
+                value={senhaAdmin} onChange={(e) => setSenhaAdmin(e.target.value)} required />
+            </label>
+            <button type="submit" className={botao}>Atualizar perfil e encerrar sessões</button>
+          </form>
+        )}
+        <div className="grid gap-2 border-t border-borda pt-3">
+          <p className="text-sm font-bold">Convites recentes</p>
+          {convites.filter((c) => !c.consumido_em && !c.revogado_em && c.expira_em > Date.now() / 1000).map((c) => (
+            <div key={c.usuario} className="flex items-center justify-between gap-2 text-sm">
+              <span>@{c.usuario} · {PERFIS[c.perfil] || c.perfil}</span>
+              <button className="text-erro underline" onClick={() => revogarConvite(c.usuario)}>Revogar</button>
+            </div>
+          ))}
+        </div>
         <ul className="grid gap-1 border-t border-borda pt-3 text-xs text-apoio">
           <li><b className="text-noite">Operador:</b> envia documentos e consulta.</li>
           <li><b className="text-noite">Revisor:</b> também decide dúvidas e divergências e pode ver dados protegidos (com motivo).</li>
           <li><b className="text-noite">Administrador:</b> também cria workspaces, usuários, integrações e muda as configurações.</li>
         </ul>
       </Cartao>
-      <Cartao titulo="Cadastrar pessoa">
+      <Cartao titulo="Convidar pessoa" descricao="O convidado define sua senha em um link de uso único, válido por 24 horas.">
         <form onSubmit={cadastrar} className="grid gap-3">
           <label className="grid gap-1.5 text-sm font-medium">Nome
             <input className={campo} value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} />
@@ -333,15 +385,35 @@ function Usuarios({ conta, eu, admin, avisar }) {
           <label className="grid gap-1.5 text-sm font-medium">Usuário
             <input className={campo} value={form.usuario} onChange={(e) => setForm({ ...form, usuario: e.target.value })} placeholder="Ex.: joao.lima" autoComplete="off" />
           </label>
-          <label className="grid gap-1.5 text-sm font-medium">Senha inicial
-            <input className={campo} type="password" value={form.senha} onChange={(e) => setForm({ ...form, senha: e.target.value })} placeholder="Pelo menos 8 caracteres" autoComplete="new-password" />
-          </label>
           <label className="grid gap-1.5 text-sm font-medium">Perfil
             <select className={campo} value={form.perfil} onChange={(e) => setForm({ ...form, perfil: e.target.value })}>
-              {Object.entries(PERFIS).map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+              {Object.entries(PERFIS).filter(([v]) => v !== "admin").map(([v, r]) => <option key={v} value={v}>{r}</option>)}
             </select>
           </label>
-          <button className={botao} disabled={enviando}><Icone nome="mais" className="size-4" />{enviando ? 'Cadastrando…' : 'Cadastrar'}</button>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={form.restrito} onChange={(e) => setForm({ ...form, restrito: e.target.checked })} />
+            Restringir a clientes selecionados
+          </label>
+          {form.restrito && workspaces.map((w) => (
+            <label key={w.id} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.workspaces.includes(w.id)}
+                onChange={(e) => setForm({ ...form, workspaces: e.target.checked
+                  ? [...form.workspaces, w.id] : form.workspaces.filter((id) => id !== w.id) })} />
+              {w.nome}
+            </label>
+          ))}
+          <button className={botao} disabled={enviando}>
+            <Icone nome="mais" className="size-4" />{enviando ? 'Gerando…' : 'Gerar convite'}
+          </button>
+          {linkConvite && (
+            <div className="grid gap-2 rounded-xl border border-borda p-3">
+              <p className="text-sm font-bold">Link único de ativação</p>
+              <input className={campo} readOnly value={linkConvite} onFocus={(e) => e.target.select()} />
+              <button type="button" className={botao} onClick={() => navigator.clipboard.writeText(linkConvite)
+                .then(() => avisar('Link copiado. Compartilhe somente com o destinatário.'))
+                .catch(() => avisar('Selecione o link acima e copie manualmente.', true))}>Copiar link</button>
+            </div>
+          )}
         </form>
       </Cartao>
     </div>
