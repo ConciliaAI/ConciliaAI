@@ -59,6 +59,7 @@ export function criarGerenciadorSessao({ aoExpirar, cliente = api, ambiente = gl
     }
     // Fallback com lease. O servidor rejeita a reutilização concorrente do SID.
     const id = String(Math.random()) + String(Date.now())
+    if (!storage) return tarefa()
     let dono = false
     try {
       const atual = JSON.parse(storage?.getItem(NOME_TRAVA) || 'null')
@@ -67,9 +68,11 @@ export function criarGerenciadorSessao({ aoExpirar, cliente = api, ambiente = gl
       dono = JSON.parse(storage?.getItem(NOME_TRAVA) || 'null')?.id === id
       if (!dono) return false
       return await tarefa()
-    } catch {
-      if (!dono) return tarefa()
-      throw new Error('Falha ao renovar a sessão')
+    } catch (erro) {
+      if (!dono && (erro?.name === 'SecurityError' || erro?.name === 'QuotaExceededError')) {
+        return tarefa()
+      }
+      throw erro
     } finally {
       if (dono) {
         try {
