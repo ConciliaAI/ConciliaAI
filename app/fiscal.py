@@ -10,6 +10,7 @@ import re
 from xml.etree import ElementTree
 
 from . import config
+from .domain.monetario import texto_dinheiro
 from .domain.documentos import limpar_ocr
 from .domain.fiscal import TIPO_ADITIVO, TIPO_CONTRATO, TIPO_NOTA, TIPOS_FISCAIS
 from .domain.shared import (
@@ -81,6 +82,11 @@ def ler_nfse_xml(conteudo: bytes) -> dict:
         "contrato_ref": _achar(raiz, ["contrato", "xPed", "NumeroContrato"]),
         "formato": "NFS-e nacional" if nacional else ("XML de demonstração" if demo else "NFS-e municipal (ABRASF)"),
     }
+    # DADOS.03: cópia exata em centavos a partir do XML, sem passar por float.
+    bruto_total = _achar(raiz, ["vServ", "valor_servico", "ValorServicos"])
+    bruto_liquido = _achar(raiz, ["vLiq", "ValorLiquidoNfse"])
+    nota["valor_decimal"] = texto_dinheiro(bruto_total)
+    nota["valor_liquido_decimal"] = texto_dinheiro(bruto_liquido)
     if nota["competencia"] is None and nota["data_emissao"]:
         nota["competencia"] = nota["data_emissao"][:7]
     falta = [k for k in ("numero", "cnpj_prestador", "valor") if not nota[k]]
