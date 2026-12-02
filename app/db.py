@@ -583,6 +583,17 @@ BEFORE DELETE ON integracao_eventos
 BEGIN
   SELECT RAISE(ABORT, 'Historico de auditoria e imutavel');
 END;
+-- Manifestos são registros append-only e não podem ser sobrescritos.
+CREATE TRIGGER IF NOT EXISTS trg_manifestos_sem_update
+BEFORE UPDATE ON manifestos_originais
+BEGIN
+  SELECT RAISE(ABORT, 'Manifesto de origem e imutavel');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_manifestos_sem_delete
+BEFORE DELETE ON manifestos_originais
+BEGIN
+  SELECT RAISE(ABORT, 'Manifesto de origem e imutavel');
+END;
 """
 
 # As mesmas partes no Postgres. A busca guarda o texto sem acento num tsvector (trigger), e a auditoria
@@ -609,6 +620,12 @@ CREATE TRIGGER trg_integracao_eventos_sem_update BEFORE UPDATE ON integracao_eve
   FOR EACH ROW EXECUTE FUNCTION concilia_auditoria_imutavel();
 DROP TRIGGER IF EXISTS trg_integracao_eventos_sem_delete ON integracao_eventos;
 CREATE TRIGGER trg_integracao_eventos_sem_delete BEFORE DELETE ON integracao_eventos
+  FOR EACH ROW EXECUTE FUNCTION concilia_auditoria_imutavel();
+DROP TRIGGER IF EXISTS trg_manifestos_sem_update ON manifestos_originais;
+CREATE TRIGGER trg_manifestos_sem_update BEFORE UPDATE ON manifestos_originais
+  FOR EACH ROW EXECUTE FUNCTION concilia_auditoria_imutavel();
+DROP TRIGGER IF EXISTS trg_manifestos_sem_delete ON manifestos_originais;
+CREATE TRIGGER trg_manifestos_sem_delete BEFORE DELETE ON manifestos_originais
   FOR EACH ROW EXECUTE FUNCTION concilia_auditoria_imutavel();
 """
 
