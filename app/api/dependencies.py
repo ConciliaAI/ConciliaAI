@@ -48,12 +48,12 @@ def exigir_operacao(nome: str):
 
     def dependencia(request: Request) -> dict:
         from ..core.errors import ResourceNotFoundError
-        from ..services.common import workspace_da_conta
+        from ..services.workspace_acl import workspace_permitido
 
         u = usuario_autenticado(request)
         validar_operacao(u.get("perfil"), nome)
         ws = request.path_params.get("ws")
-        if ws is not None and not workspace_da_conta(ws, u["conta_id"]):
+        if ws is not None and not workspace_permitido(u, ws):
             raise ResourceNotFoundError("Não encontrado.")
         return u
 
