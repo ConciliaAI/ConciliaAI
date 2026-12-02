@@ -12,6 +12,8 @@ from ..core.errors import AuthorizationError
 OPERACOES: dict[str, frozenset[str]] = {
     "usuarios.criar": frozenset({"admin"}),
     "usuarios.listar": frozenset({"admin"}),
+    "usuarios.workspaces.ler": frozenset({"admin"}),
+    "usuarios.workspaces.gerenciar": frozenset({"admin"}),
     "workspaces.criar": frozenset({"admin"}),
     "workspaces.configurar": frozenset({"admin"}),
     "workspaces.tipos.criar": frozenset({"admin"}),
