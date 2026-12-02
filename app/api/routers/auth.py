@@ -6,9 +6,11 @@ from fastapi.responses import JSONResponse
 
 from ... import auth, config
 from ...services import auth_service
+from ...services.workspace_acl import consultar_politica, atualizar_politica
 from ..dependencies import exigir_operacao
 from ..schemas.auth import (
     CriarContaRequest,
+    AlterarWorkspacesUsuarioRequest,
     CriarUsuarioRequest,
     LoginRequest,
     UsuarioPublicoResponse,
@@ -49,6 +51,21 @@ def cadastrar_usuario(corpo: CriarUsuarioRequest, u: dict = Depends(exigir_opera
 def consultar_sessao(request: Request):
     """Retorna somente os prazos da sessão autenticada."""
     return auth.status_sessao(request)
+
+
+@router.get("/api/usuarios/workspaces")
+def consultar_vinculos(usuario: str, u: dict = Depends(exigir_operacao("usuarios.workspaces.ler"))):
+    """Consulta políticas somente de usuários da própria empresa."""
+    return consultar_politica(u["conta_id"], usuario)
+
+
+@router.post("/api/usuarios/workspaces")
+def definir_vinculos(
+    corpo: AlterarWorkspacesUsuarioRequest,
+    u: dict = Depends(exigir_operacao("usuarios.workspaces.gerenciar")),
+):
+    """Define o conjunto completo e explícito de workspaces do usuário."""
+    return atualizar_politica(u["conta_id"], corpo.usuario, corpo.restrito, corpo.workspaces)
 
 
 @router.post("/api/sessao/renovar")
