@@ -6,6 +6,21 @@ A Concilia AI recebe lotes grandes de documentos digitalizados e misturados, des
 
 > Ferramenta de apoio à conferência documental. Aponta diferenças e mostra de onde elas vêm; não substitui análise jurídica, contábil ou tributária.
 
+## Segurança e privacidade — SEG.01 a SEG.04 (validação local em 02/12/2026)
+
+Esta branch implementa quatro etapas de segurança, testadas localmente antes da etapa de dados:
+
+| Etapa | O que foi implementado | Situação |
+|---|---|---|
+| **SEG.01 — Credenciais** | Contas demonstrativas impedidas em produção e validação de credenciais | Implementada e testes aprovados |
+| **SEG.02 — RBAC e isolamento** | Matriz de operações por perfil; separação por empresa; políticas por usuário e seleção individual dos workspaces; bloqueio por ID e filtro de listas e contagens | Implementada e testes aprovados |
+| **SEG.03 — Sessões** | Cookies HttpOnly/Secure em produção, proteção por origem contra CSRF, rotação após 10h, validade deslizante de 12h e limite absoluto de 24h, revogação por sessão e global | Implementada e testes aprovados |
+| **SEG.04 — Convites e privilégios** | Link de convite de uso único por 24h, token persistido apenas como hash, ativação com senha definida pelo destinatário, revogação, mudança de perfil confirmada por senha administrativa, encerramento das sessões anteriores, limitação de tentativas e auditoria | Implementada e testes aprovados |
+
+**Resultado informado na validação local:** 457 testes Python aprovados, um ignorado e um aviso de depreciação de `fitz`; 6 testes JavaScript aprovados e build Vite concluído. Esses resultados **não substituem** homologação com usuários reais, revisão independente, configuração HTTPS/CSRF e testes em banco PostgreSQL no ambiente de implantação.
+
+As alterações permanecem na branch `feature/seguranca-e-engenharia-de-dados`, **sem merge na `develop`**. A gestão por convite em produção não envia e-mail automaticamente; o administrador deve compartilhar o link. A documentação de implementação e validação está em [docs/PLANO_SEGURANCA_DADOS.md](docs/PLANO_SEGURANCA_DADOS.md).
+
 ## O problema
 
 Grandes empresas contratam dezenas de micro e pequenas empresas. Cada uma manda contratos, aditivos e notas fiscais, muitas vezes digitalizados, fora de ordem e num arquivo só. Alguém precisa separar, ler e conferir se o que foi cobrado bate com o que foi contratado. Desde 01/11/2026 (Resolução CGSN nº 191/2026, premissa da proposta), MEI e empresas do Simples emitem NFS-e só pelo Emissor Nacional: o XML padronizado facilita a conferência automática.
