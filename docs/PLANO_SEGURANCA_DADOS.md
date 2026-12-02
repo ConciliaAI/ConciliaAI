@@ -6,7 +6,7 @@ Branch de trabalho: `feature/seguranca-e-engenharia-de-dados`, originada da `dev
 |---|---|---|
 | SEG.01 — credenciais demonstrativas em produção | Implementado | `tests/test_seg01.py` |
 | SEG.03a — cookies Secure e proteção por origem | Implementado, aguardando homologação | `tests/test_seg03.py` |
-| SEG.03b — renovação de sessão e revogação ampliada | Renovação com rotação de SID e revogação global implementadas; aguarda testes e homologação; frontend automático pendente | `tests/test_seg03_renovacao.py`, `tests/test_seg03_revogacao.py` |
+| SEG.03b — renovação de sessão e revogação ampliada | Renovação após 10h e limite absoluto de 24h implementados; aguardando homologação e testes | `tests/test_seg03_automatico.py`, `frontend/src/sessao.test.js` |
 | SEG.02 — matriz RBAC / operações e workspace | Pendente | Testes futuros |
 | SEG.04 — cadastros, convites e escalonamento de perfil | Pendente | Testes futuros |
 | DADOS.01 — rastreabilidade e preservação de originais | A auditar | Testes futuros |
@@ -53,11 +53,13 @@ Esta etapa implementa uma primeira camada de proteção contra CSRF usando Origi
 - O SID anterior é persistido em `sessoes_encerradas`, dentro de uma transação. Uma segunda renovação concorrente usando o SID antigo recebe `401`.
 - A sessão nova recupera nome e perfil atuais do banco, em vez de repetir dados antigos do cookie.
 - Em produção, aplica-se também a proteção CSRF por `Origin`/`Referer` e o cookie recebe `Secure`.
-- O frontend ainda **não realiza a renovação automaticamente**. A rota é explícita e pode ser acionada pelo cliente futuramente. Sessões normais continuam com duração de 12 horas; o logout atual já revoga o SID.
+- O frontend consulta `GET /api/sessao/status` e renova automaticamente **10h após a emissão** da sessão, quando ainda válida. O backend limita a validade deslizante a **12 horas**, com limite absoluto de **24 horas desde o login inicial**, que nem a renovação pode ultrapassar.
+- O cliente React usa Web Locks para coordenar abas, fallback com lease em localStorage e revalidação de status para corridas; logout é propagado por BroadcastChannel e eventos storage. Nenhum token, SID ou senha é armazenado no localStorage.
+- Tokens antigos sem o campo `inicio` calculam seu início como `exp - 12h`; renovação não reinicia a janela absoluta.
 - `POST /api/sessao/encerrar-todas` encerra todas as sessões **do próprio usuário**: incrementa a versão persistente em `versoes_sessao_usuario` e apaga o cookie atual. Tokens antigos, inclusive legados sem `sv`, deixam de autenticar; novos logins usam a versão atual.
 - Não é possível encerrar as sessões de outro usuário por essa rota. O controle é por login único, sem alterar as sessões de outros usuários da mesma conta ou de contas diferentes.
 - A tabela é criada automaticamente tanto no SQLite quanto no PostgreSQL, preservando o banco existente. Revogação global só afeta as sessões humanas por cookie; chaves de integração ERP usam outro ciclo de vida.
-- A atualização automática de perfil em sessões antigas, renovação programada do frontend e testes adicionais de implantação continuam pendentes antes de encerrar o SEG.03.
+- A atualização automática de perfil em sessões antigas e testes de homologação em ambiente real ainda devem ser verificados antes de encerrar o SEG.03.
 
 ### Testes de revogação global
 
@@ -70,3 +72,18 @@ Esta etapa implementa uma primeira camada de proteção contra CSRF usando Origi
 ```bat
 .\.venv\Scripts\python.exe -m pytest -q tests/test_seg03_renovacao.py tests/test_seg03.py tests/test_seg01.py
 ```
+
+
+### Validar SEG.03b — renovação automática
+
+No Windows, na raiz do repositório:
+
+```bat
+.\\.venv\\Scripts\\python.exe -m pytest -q tests/test_seg03_automatico.py tests/test_seg03_renovacao.py tests/test_seg03_revogacao.py tests/test_seg03.py tests/test_seg01.py
+.\\.venv\\Scripts\\python.exe -m pytest -q tests
+cd frontend
+npm test
+npm run build
+```
+
+Homologar manualmente duas abas simultâneas, timeout de 10h e expiração de 24h, logout e revogação a partir de outro dispositivo. Não integrar à develop antes da homologação.
