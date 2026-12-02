@@ -92,9 +92,9 @@ def criar_destino(request: Request, corpo: dict):
 
     def persistir(conn):
         cur = conn.execute(
-            """INSERT INTO webhook_destinos(ws,nome,url,eventos,segredo_cifrado,ativo,criado_em,atualizado_em)
-               VALUES(?,?,?,?,?,1,?,?)""",
-            (ws, nome.strip(), url, json.dumps(eventos), "", agora, agora),
+            """INSERT INTO webhook_destinos(ws,nome,url,eventos,segredo_nonce,segredo_cifrado,ativo,criado_em,atualizado_em)
+               VALUES(?,?,?,?,?,?,1,?,?)""",
+            (ws, nome.strip(), url, json.dumps(eventos), "", "", agora, agora),
         )
         destino_id = cur.lastrowid
         cifrado = cofre.cifrar_texto(segredo, f"webhook:{destino_id}")
@@ -118,6 +118,28 @@ def listar_destinos(request: Request):
            FROM webhook_destinos d JOIN workspaces w ON w.id=d.ws
            WHERE w.conta_id=? ORDER BY d.id DESC""",
         (administrador.get("conta_id"),),
+    )
+
+
+
+
+@router.get("/{destino_id}/entregas")
+def listar_entregas(request: Request, destino_id: int, limite: int = 50):
+    administrador = _admin(request)
+    if limite < 1 or limite > 100:
+        raise HTTPException(400, "Limite deve ficar entre 1 e 100.")
+    destino = db.q(
+        """SELECT d.id FROM webhook_destinos d JOIN workspaces w ON w.id=d.ws
+           WHERE d.id=? AND w.conta_id=?""",
+        (destino_id, administrador.get("conta_id")), um=True,
+    )
+    if not destino:
+        raise HTTPException(404, "Destino não encontrado.")
+    return db.q(
+        """SELECT id,evento_id,tipo_evento,status,tentativas,ultimo_status_http,
+                  ultimo_erro,criado_em,atualizado_em,entregue_em
+           FROM webhook_entregas WHERE destino_id=? ORDER BY id DESC LIMIT ?""",
+        (destino_id, limite),
     )
 
 
