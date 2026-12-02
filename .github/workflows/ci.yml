@@ -14,6 +14,34 @@ jobs:
       - run: pip install -r requirements.txt
       - run: pytest -q tests
 
+  postgres-erp:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: concilia_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d concilia_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      CONCILIA_TESTE_POSTGRES: postgresql://postgres:postgres@localhost:5432/concilia_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y libgl1
+      - run: pip install -r requirements.txt
+      - name: Testar idempotência ERP no PostgreSQL
+        run: pytest -q tests/test_erp_endpoints.py tests/test_erp_heartbeat.py
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
