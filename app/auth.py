@@ -64,7 +64,9 @@ def confere_senha(senha: str, guardado: str) -> bool:
 
 
 def criar_usuarios_padrao():
-    """Contas de demonstração. Senhas vêm do .env (CONCILIA_SENHA_ADMIN etc.) ou do padrão abaixo."""
+    """Cria usuários demonstrativos exclusivamente fora de produção."""
+    if config.PRODUCAO:
+        return  # Nunca cria nem altera credenciais demonstrativas em produção.
     padrao = {"admin": ("Administrador", "admin123"), "revisor": ("Revisora", "revisor123"),
               "operador": ("Operador", "operador123")}
     sem_env = [u for u in padrao if not os.environ.get(f"CONCILIA_SENHA_{u.upper()}", "").strip()]
@@ -181,7 +183,7 @@ def entrar(usuario, senha) -> tuple[str, dict]:
             espera = int(BLOQUEIO_SEGUNDOS - (agora - recentes[0])) // 60 + 1
             raise RateLimitError(f"Muitas tentativas erradas. Tente de novo em {espera} min.")
     u = db.q("SELECT * FROM usuarios WHERE usuario=?", (usuario,), um=True)
-    if not u or not confere_senha(senha, u["senha_hash"]):
+    if not u or (config.PRODUCAO and u["conta_id"] == CONTA_DEMO) or not confere_senha(senha, u["senha_hash"]):
         with _trava_login:
             atual = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
             _erros_login[usuario] = [*atual, agora]
@@ -203,7 +205,7 @@ def sair(request: Request):
 
 def usuario_livre() -> dict | None:
     """No acesso livre, quem chega sem sessão entra como o usuário de demonstração configurado."""
-    if not config.ACESSO_LIVRE:
+    if config.PRODUCAO or not config.ACESSO_LIVRE:
         return None
     u = db.q("SELECT usuario, nome, perfil FROM usuarios WHERE usuario=?", (config.USUARIO_LIVRE,), um=True)
     return dict(u) if u else None
@@ -211,7 +213,12 @@ def usuario_livre() -> dict | None:
 
 def usuario_da_requisicao(request: Request) -> dict | None:
     token = request.cookies.get(COOKIE)
-    return (_ler(token) if token else None) or usuario_livre()
+    usuario = (_ler(token) if token else None) or usuario_livre()
+    # Impede que cookies emitidos antes da troca de ambiente continuem
+    # autenticando a conta de demonstração em produção.
+    if usuario and config.PRODUCAO and conta_do_usuario(usuario["usuario"]) == CONTA_DEMO:
+        return None
+    return usuario
 
 
 def exigir(request: Request, perfil_minimo: str) -> dict:
