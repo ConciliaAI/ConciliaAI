@@ -62,8 +62,18 @@ def validar_token_integracao(token: str) -> dict:
 
 
 def verificar_escopo_integracao(integracao: dict, escopo: str) -> None:
-    """Valida se a integração possui o escopo exigido."""
-    if escopo not in integracao.get("permissoes", []):
+    """Valida escopos, preservando a compatibilidade do contrato ERP v1.
+
+    results:read historicamente autorizava listagem e detalhe dos envios.
+    Por compatibilidade, também satisfaz documents:read; novas credenciais
+    podem receber apenas documents:read para consultar status sem acessar
+    os resultados fiscais estruturados.
+    """
+    permissoes = set(integracao.get("permissoes", []))
+    autorizado = escopo in permissoes
+    if escopo == "documents:read" and "results:read" in permissoes:
+        autorizado = True
+    if not autorizado:
         raise AuthorizationError(
             "A integração não possui permissão para esta operação.",
             code=ErrorCode.INTEGRATION_FORBIDDEN,
