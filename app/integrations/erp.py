@@ -25,6 +25,7 @@ from ..api.schemas.integracoes import (
 from ..core.errors import ErrorCode
 from ..services.common import verificar_limite_documentos
 from .auth import autorizar_integracao
+from .adapters import obter_adaptador
 
 
 router = APIRouter(prefix="/api/erp/v1", tags=["Integração ERP"])
@@ -475,7 +476,7 @@ def consultar_resultados(
         (envio_id, integracao["ws"]),
     )
     _auditar(integracao, request, "consulta_resultados", 200)
-    return {
+    dados_canonicos = {
         "envio_id": envio_id,
         "documentos_identificados": documentos,
         "notas_nfse": notas_nfse,
@@ -485,3 +486,6 @@ def consultar_resultados(
             "podem receber resultados adicionais quando o processamento terminar."
         ),
     }
+    # A API ERP v1 passa pelo adaptador neutro; futuros adaptadores de fornecedor
+    # poderão ser registrados sem alterar consultas, pipeline ou isolamento.
+    return obter_adaptador("generico").serializar_resultados(dados_canonicos)
