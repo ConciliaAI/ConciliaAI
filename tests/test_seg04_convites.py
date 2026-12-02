@@ -176,3 +176,26 @@ def test_cadastro_direto_bloqueado_em_producao(monkeypatch):
             "senha": "senha-segura-1234", "perfil": "operador",
         })
         assert r.status_code == 403
+
+
+def test_auditoria_registra_ciclo_sem_tokens_ou_senhas():
+    conta, ws, _, admin = preparar()
+    with admin:
+        novo = convite(admin, ws).json()
+        token = novo["token"]
+        with TestClient(app) as ativador:
+            assert ativador.post("/api/convites/ativar", json={
+                "token": token, "senha": "senha-segura-1234"
+            }).status_code == 200
+        assert admin.post("/api/usuarios/perfil", json={
+            "usuario": novo["usuario"], "perfil": "revisor",
+            "senha_admin": "senha-forte-admin"
+        }).status_code == 200
+        eventos = db.q("SELECT * FROM auditoria_seguranca WHERE conta_id=?", (conta,))
+        assert {e["acao"] for e in eventos} >= {
+            "convite.criado", "convite.ativado", "perfil.alterado"
+        }
+        assert "revisor" in {e["perfil_novo"] for e in eventos}
+        assert token not in str(eventos)
+        assert "senha-segura-1234" not in str(eventos)
+        assert "senha-forte-admin" not in str(eventos)
