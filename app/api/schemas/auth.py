@@ -42,3 +42,26 @@ class AlterarWorkspacesUsuarioRequest(BaseRequest):
     usuario: str
     restrito: bool
     workspaces: list[str]
+
+
+class CriarConviteRequest(BaseRequest):
+    usuario: str
+    nome: str
+    perfil: str = "operador"
+    restrito: bool = True
+    workspaces: list[str] = Field(default_factory=list)
+
+
+class AtivarConviteRequest(BaseRequest):
+    token: str
+    senha: str
+
+
+class RevogarConviteRequest(BaseRequest):
+    usuario: str
+
+
+class AlterarPerfilRequest(BaseRequest):
+    usuario: str
+    perfil: str
+    senha_admin: str
