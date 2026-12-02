@@ -6,7 +6,7 @@ from fastapi.responses import Response
 
 from ...services import conciliacao_service
 from ...services.common import SEM_CACHE
-from ..dependencies import exigir_perfil, usuario_autenticado
+from ..dependencies import exigir_operacao, usuario_autenticado
 from ..schemas.common import RevelarOriginalRequest
 from ..schemas.conciliacao import DecisaoDivergenciaRequest, FornecedorUpsertRequest
 
@@ -22,13 +22,13 @@ def divergencias(ws: str, status: str = "aberta"):
 def decidir_divergencia(
     did: int,
     corpo: DecisaoDivergenciaRequest,
-    u: dict = Depends(exigir_perfil("revisor")),
+    u: dict = Depends(exigir_operacao("divergencias.decidir")),
 ):
     return conciliacao_service.decidir_divergencia(u, did, corpo.model_dump(exclude_unset=True))
 
 
 @router.post("/api/divergencias/{did:int}/aviso")
-def avisar_fornecedor(did: int, u: dict = Depends(exigir_perfil("revisor"))):
+def avisar_fornecedor(did: int, u: dict = Depends(exigir_operacao("divergencias.avisar"))):
     """Monta o aviso ao fornecedor com a divergência e registra que foi gerado."""
     return conciliacao_service.gerar_aviso_fornecedor(u, did)
 
@@ -68,12 +68,12 @@ def fornecedores(ws: str):
 def cadastrar_fornecedor(
     ws: str,
     corpo: FornecedorUpsertRequest,
-    _: dict = Depends(exigir_perfil("revisor")),
+    _: dict = Depends(exigir_operacao("fornecedores.gravar")),
 ):
     """Cadastro manual (ou edição) de um fornecedor do cliente. O CNPJ é a chave."""
     return conciliacao_service.cadastrar_fornecedor(ws, corpo.model_dump(exclude_unset=True))
 
 
 @router.post("/api/ws/{ws}/reconciliar")
-def reconciliar(ws: str, _: dict = Depends(exigir_perfil("revisor"))):
+def reconciliar(ws: str, _: dict = Depends(exigir_operacao("conciliacao.executar"))):
     return conciliacao_service.reconciliar_workspace(ws)
