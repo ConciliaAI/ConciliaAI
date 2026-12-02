@@ -69,8 +69,8 @@ def salvar_nota(ws: str, n: dict, origem: str, envio_id: int | None, doc_id: int
               "nome_prestador": n.get("nome_prestador"), "cnpj_tomador": fiscal.so_digitos(n.get("cnpj_tomador")) or None,
               "descricao": n.get("descricao"), "codigo_servico": n.get("codigo_servico"), "valor": n.get("valor"),
               "valor_liquido": n.get("valor_liquido"),
-              "valor_decimal": texto_dinheiro(n.get("valor")),
-              "valor_liquido_decimal": texto_dinheiro(n.get("valor_liquido")),
+              "valor_decimal": texto_dinheiro(n.get("valor_decimal") if n.get("valor_decimal") is not None else n.get("valor")),
+              "valor_liquido_decimal": texto_dinheiro(n.get("valor_liquido_decimal") if n.get("valor_liquido_decimal") is not None else n.get("valor_liquido")),
               "contrato_ref": n.get("contrato_ref"), "formato": n.get("formato")}
     campos = originais.campos_visiveis(campos)
     if atual:
