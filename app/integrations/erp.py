@@ -401,7 +401,7 @@ def listar_envios(
     request: Request,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    integracao: dict = Depends(exigir_integracao("results:read")),
+    integracao: dict = Depends(exigir_integracao("documents:read")),
 ):
     """Lista envios do workspace da credencial, com paginação."""
     envios = db.q(
@@ -424,7 +424,7 @@ def listar_envios(
 def consultar_envio(
     request: Request,
     envio_id: int,
-    integracao: dict = Depends(exigir_integracao("results:read")),
+    integracao: dict = Depends(exigir_integracao("documents:read")),
 ):
     """Consulta status e contagens de um envio pertencente ao workspace autenticado."""
     envio = _sanitizar_envio(_envio_do_workspace(envio_id, integracao["ws"]))
