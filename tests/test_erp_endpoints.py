@@ -841,3 +841,41 @@ def test_lease_expirada_sem_envio_pode_ser_assumida_com_novo_fencing(client, mon
     assert atual["status"] == "concluido"
     with pytest.raises(RuntimeError):
         db.transacao(lambda conn: callback_antigo[0](conn, 999999))
+
+
+def test_permissoes_granulares_separam_status_de_resultados_fiscais(client):
+    envio_id = db.x(
+        """INSERT INTO envios(ws, nome, origem, criado_em, status)
+           VALUES(?,?,?,?,?)""",
+        ("horizonte", "permissoes.pdf", "ERP: ERP endpoints", db.agora(), "fila"),
+    )
+
+    token_leitura = _integracao(
+        client, permissoes=["documents:read"]
+    )
+    headers_leitura = {"Authorization": f"Bearer {token_leitura}"}
+
+    lista = client.get("/api/erp/v1/documents", headers=headers_leitura)
+    assert lista.status_code == 200, lista.text
+    assert any(item["id"] == envio_id for item in lista.json()["items"])
+
+    detalhe = client.get(
+        f"/api/erp/v1/documents/{envio_id}", headers=headers_leitura
+    )
+    assert detalhe.status_code == 200, detalhe.text
+
+    resultados_negados = client.get(
+        f"/api/erp/v1/documents/{envio_id}/results",
+        headers=headers_leitura,
+    )
+    assert resultados_negados.status_code == 403
+
+    token_resultados = _integracao(
+        client, permissoes=["results:read"]
+    )
+    headers_resultados = {"Authorization": f"Bearer {token_resultados}"}
+
+    # Compatibilidade: results:read legado também permite consultar status.
+    assert client.get(
+        f"/api/erp/v1/documents/{envio_id}", headers=headers_resultados
+    ).status_code == 200
