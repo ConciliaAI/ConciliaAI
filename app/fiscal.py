@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 
 from . import config
 from .domain.monetario import texto_dinheiro
+from .core.errors import DomainValidationError
 from .domain.documentos import limpar_ocr
 from .domain.fiscal import TIPO_ADITIVO, TIPO_CONTRATO, TIPO_NOTA, TIPOS_FISCAIS
 from .domain.shared import (
@@ -85,8 +86,11 @@ def ler_nfse_xml(conteudo: bytes) -> dict:
     # DADOS.03: cópia exata em centavos a partir do XML, sem passar por float.
     bruto_total = _achar(raiz, ["vServ", "valor_servico", "ValorServicos"])
     bruto_liquido = _achar(raiz, ["vLiq", "ValorLiquidoNfse"])
-    nota["valor_decimal"] = texto_dinheiro(bruto_total)
-    nota["valor_liquido_decimal"] = texto_dinheiro(bruto_liquido)
+    try:
+        nota["valor_decimal"] = texto_dinheiro(bruto_total)
+        nota["valor_liquido_decimal"] = texto_dinheiro(bruto_liquido)
+    except DomainValidationError:
+        raise ValueError("valor monetário inválido no XML da NFS-e") from None
     # Compatibilidade externa: o número JSON também representa os centavos
     # corretamente arredondados, embora continue sendo float para APIs legadas.
     if nota["valor_decimal"] is not None:
