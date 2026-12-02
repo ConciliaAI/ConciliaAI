@@ -13,6 +13,8 @@ from app.services import convites_service
 def ambiente_isolado(monkeypatch):
     monkeypatch.setattr(config, "ACESSO_LIVRE", False)
     monkeypatch.setattr(config, "PRODUCAO", False)
+    # Cada cenário testa sua própria quota, sem herdar requisições de testes anteriores.
+    db.alterar("DELETE FROM api_rate_limits WHERE chave LIKE 'ativar_convite:%' OR chave LIKE 'alterar_perfil:%'")
 
 
 def preparar():
