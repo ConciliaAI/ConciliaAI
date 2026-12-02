@@ -445,6 +445,8 @@ CREATE TABLE IF NOT EXISTS integracao_requisicoes(
   chave TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
   tentativa_id TEXT,
+  lease_expires_at REAL,
+  heartbeat_em REAL,
   status TEXT NOT NULL DEFAULT 'processando'
     CHECK(status IN ('processando','indeterminado','concluido')),
   envio_id INTEGER,
@@ -550,6 +552,8 @@ with _lock:
                            ("integracao_eventos", "ator_nome TEXT"),
                            ("integracao_eventos", "ator_perfil TEXT"),
                            ("integracao_requisicoes", "tentativa_id TEXT"),
+                           ("integracao_requisicoes", "lease_expires_at REAL"),
+                           ("integracao_requisicoes", "heartbeat_em REAL"),
                            ("usuarios", "conta_id TEXT"), ("workspaces", "conta_id TEXT"),
                            ("envios", "servidor TEXT"),
                            # Original criptografado; as colunas comuns ficam só com a cópia protegida.
