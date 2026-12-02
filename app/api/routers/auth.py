@@ -59,12 +59,12 @@ def cadastrar_usuario(corpo: CriarUsuarioRequest, u: dict = Depends(exigir_opera
 def criar_convite(corpo: CriarConviteRequest,
                   u: dict = Depends(exigir_operacao("usuarios.convites.criar"))):
     """Gera token único, visível apenas nesta resposta (copie o link)."""
-    return convites_service.criar_convite(u, corpo.model_dump())
+    return JSONResponse(convites_service.criar_convite(u, corpo.model_dump()), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/convites")
 def listar_convites(u: dict = Depends(exigir_operacao("usuarios.convites.listar"))):
-    return convites_service.listar_convites(u["conta_id"])
+    return JSONResponse(convites_service.listar_convites(u["conta_id"]), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/convites/revogar")
@@ -76,13 +76,13 @@ def revogar_convite(corpo: RevogarConviteRequest,
 
 @router.post("/api/convites/validar")
 def validar_convite(corpo: ValidarConviteRequest):
-    return convites_service.consultar_convite(corpo.token)
+    return JSONResponse(convites_service.consultar_convite(corpo.token), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/convites/ativar")
 def ativar_convite(corpo: AtivarConviteRequest):
     """Não faz login automaticamente: a pessoa define senha e depois entra."""
-    return convites_service.ativar_convite(corpo.token, corpo.senha)
+    return JSONResponse(convites_service.ativar_convite(corpo.token, corpo.senha), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/usuarios/perfil")
