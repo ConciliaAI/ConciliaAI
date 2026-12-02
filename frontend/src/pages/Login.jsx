@@ -12,8 +12,11 @@ export default function Login({ aoEntrar, cadastroAberto = true }) {
   const [nome, setNome] = useState('')
   const [erro, setErro] = useState('')
   const [enviando, setEnviando] = useState(false)
-  const [conviteToken] = useState(() => window.location.hash.startsWith('#convite=')
-    ? decodeURIComponent(window.location.hash.slice('#convite='.length)) : '')
+  const [conviteToken] = useState(() => {
+    if (!window.location.hash.startsWith('#convite=')) return ''
+    try { return decodeURIComponent(window.location.hash.slice('#convite='.length)) }
+    catch { return '' }
+  })
   const [convite, setConvite] = useState(null)
   const [senhaConvite, setSenhaConvite] = useState('')
   const [ativado, setAtivado] = useState(false)
