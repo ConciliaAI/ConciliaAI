@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from ...services import documento_service
 from ...services.common import SEM_CACHE
-from ..dependencies import exigir_perfil, usuario_autenticado
+from ..dependencies import exigir_operacao, usuario_autenticado
 from ..schemas.common import RevelarOriginalRequest
 
 router = APIRouter(tags=["Documentos e Páginas"])
@@ -34,7 +34,7 @@ def doc(did: int):
 
 
 @router.delete("/api/docs/{did:int}")
-def excluir_documento(did: int, u: dict = Depends(exigir_perfil("revisor"))):
+def excluir_documento(did: int, u: dict = Depends(exigir_operacao("documentos.excluir"))):
     return documento_service.excluir_documento(u, did)
 
 
