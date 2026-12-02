@@ -14,11 +14,11 @@ from ..services.workspace_acl import workspace_permitido
 from .error_handlers import error_payload, obter_ou_gerar_request_id
 from .rate_limit import consumir_limite
 
-PUBLICAS = {"/api/login", "/api/estado", "/api/sair", "/api/contas"}
+PUBLICAS = {"/api/login", "/api/estado", "/api/sair", "/api/contas", "/api/convites/validar", "/api/convites/ativar"}
 
 # Separação entre empresas: tudo é negado, menos o que está nestas duas listas.
 # 1. Rotas sem um recurso no caminho: cada uma usa a conta de quem entrou (e não o que vem no pedido).
-SEM_RECURSO = {"/api/usuarios", "/api/usuarios/workspaces", "/api/clientes", "/api/integracoes", "/api/webhooks", "/api/sessao/status", "/api/sessao/renovar", "/api/sessao/encerrar-todas"}
+SEM_RECURSO = {"/api/usuarios", "/api/usuarios/workspaces", "/api/usuarios/perfil", "/api/convites", "/api/convites/criar", "/api/convites/revogar", "/api/clientes", "/api/integracoes", "/api/webhooks", "/api/sessao/status", "/api/sessao/renovar", "/api/sessao/encerrar-todas"}
 # 2. Recursos: de qual workspace é cada um. Um tipo novo de rota precisa entrar aqui; senão, responde 404.
 _DONO = {
     "docs": "SELECT ws FROM docs WHERE id=?",
