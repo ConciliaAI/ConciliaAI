@@ -45,6 +45,16 @@ def cadastrar_usuario(corpo: CriarUsuarioRequest, u: dict = Depends(exigir_perfi
     return auth_service.cadastrar_usuario(u["conta_id"], corpo.model_dump(exclude_unset=True))
 
 
+@router.post("/api/sessao/renovar")
+def renovar_sessao(request: Request):
+    """Troca o identificador da sessão e invalida o cookie anterior."""
+    token = auth.renovar_sessao(request)
+    r = JSONResponse({"ok": True})
+    r.set_cookie(auth.COOKIE, token, max_age=auth.DURACAO,
+                 httponly=True, secure=config.PRODUCAO, samesite="lax")
+    return r
+
+
 @router.post("/api/sair")
 def sair(request: Request):
     auth.sair(request)
