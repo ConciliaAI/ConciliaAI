@@ -34,6 +34,8 @@ LIMITES = {
 def _grupo(caminho: str) -> str:
     if caminho == "/api/login":
         return "login"
+    if caminho == "/api/usuarios/perfil":
+        return "alterar_perfil"
     if caminho in ("/api/convites/ativar", "/api/convites/validar"):
         return "ativar_convite"
     if caminho == "/api/contas":
