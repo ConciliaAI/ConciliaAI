@@ -19,6 +19,7 @@ from .integracoes import (
     IntegracaoPublicaResponse,
     RotacionarIntegracaoRequest,
 )
+from .webhooks import CriarWebhookDestinoRequest
 from .workspaces import CriarClienteRequest, NovoTipoRequest, SalvarConfigRequest
 
 __all__ = [
@@ -28,6 +29,7 @@ __all__ = [
     "CriarContaRequest",
     "CriarIntegracaoRequest",
     "CriarUsuarioRequest",
+    "CriarWebhookDestinoRequest",
     "DecisaoDivergenciaRequest",
     "DecisaoDocumentoRequest",
     "DesbloquearRequisicaoRequest",
