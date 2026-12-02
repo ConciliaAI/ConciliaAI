@@ -6,7 +6,6 @@ no banco compartilhado, prevenindo o uso concorrente do mesmo convite.
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import re
 import secrets
@@ -53,7 +52,7 @@ def criar_convite(administrador: dict, dados: dict) -> dict:
     ) or len(workspaces) != len(set(workspaces)) or len(workspaces) > 1000:
         raise DomainValidationError("Vínculos de workspace inválidos.")
     usuario, nome = usuario.strip().lower(), nome.strip()
-    if not re.fullmatch(r"[a-z0-9._@-]{3,60}", usuario) or len(nome) < 2:
+    if not re.fullmatch(r"[a-z0-9._@-]{3,60}", usuario) or not 2 <= len(nome) <= 120:
         raise DomainValidationError("Informe um usuário e nome válidos.")
     if db.q("SELECT 1 FROM usuarios WHERE usuario=?", (usuario,)):
         raise DomainValidationError("Esse usuário já existe.")
