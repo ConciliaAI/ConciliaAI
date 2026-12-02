@@ -459,6 +459,13 @@ CREATE TABLE IF NOT EXISTS integracao_requisicoes(
 );
 CREATE INDEX IF NOT EXISTS i_integracao_requisicoes_status
   ON integracao_requisicoes(integracao_id, status);
+-- Contadores de rate limiting: chave opaca por grupo/IP/janela, compartilhada entre workers.
+CREATE TABLE IF NOT EXISTS api_rate_limits(
+  chave TEXT PRIMARY KEY,
+  requisicoes INTEGER NOT NULL DEFAULT 0,
+  atualizado_em INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS i_api_rate_limits_atualizado ON api_rate_limits(atualizado_em);
 CREATE TABLE IF NOT EXISTS documentos_fiscais (
   id INTEGER PRIMARY KEY, ws TEXT NOT NULL, envio_id INT NOT NULL,
   nome_arquivo TEXT, caminho_xml TEXT, sha256 TEXT NOT NULL,
