@@ -21,7 +21,7 @@ router = APIRouter(tags=["Autenticação e Contas"])
 def login(corpo: LoginRequest):
     token, u = auth_service.login(corpo.usuario, corpo.senha)
     r = JSONResponse(u)
-    r.set_cookie(auth.COOKIE, token, max_age=auth.DURACAO, httponly=True, secure=config.PRODUCAO, samesite="lax")
+    r.set_cookie(auth.COOKIE, token, max_age=auth.max_age_cookie(token), httponly=True, secure=config.PRODUCAO, samesite="lax")
     return r
 
 
@@ -30,7 +30,7 @@ def criar_conta(corpo: CriarContaRequest):
     """Cadastro de uma empresa nova: cria a conta e o primeiro usuário (administrador) e já entra."""
     token, payload = auth_service.criar_conta(corpo.model_dump(exclude_unset=True))
     r = JSONResponse(payload)
-    r.set_cookie(auth.COOKIE, token, max_age=auth.DURACAO, httponly=True, secure=config.PRODUCAO, samesite="lax")
+    r.set_cookie(auth.COOKIE, token, max_age=auth.max_age_cookie(token), httponly=True, secure=config.PRODUCAO, samesite="lax")
     return r
 
 
@@ -45,12 +45,18 @@ def cadastrar_usuario(corpo: CriarUsuarioRequest, u: dict = Depends(exigir_perfi
     return auth_service.cadastrar_usuario(u["conta_id"], corpo.model_dump(exclude_unset=True))
 
 
+@router.get("/api/sessao/status")
+def consultar_sessao(request: Request):
+    """Retorna somente os prazos da sessão autenticada."""
+    return auth.status_sessao(request)
+
+
 @router.post("/api/sessao/renovar")
 def renovar_sessao(request: Request):
     """Troca o identificador da sessão e invalida o cookie anterior."""
     token = auth.renovar_sessao(request)
     r = JSONResponse({"ok": True})
-    r.set_cookie(auth.COOKIE, token, max_age=auth.DURACAO,
+    r.set_cookie(auth.COOKIE, token, max_age=auth.max_age_cookie(token),
                  httponly=True, secure=config.PRODUCAO, samesite="lax")
     return r
 
