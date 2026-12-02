@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 
@@ -42,7 +43,7 @@ def criar_convite(administrador: dict, dados: dict) -> dict:
     ) or len(workspaces) != len(set(workspaces)) or len(workspaces) > 1000:
         raise DomainValidationError("Vínculos de workspace inválidos.")
     usuario, nome = usuario.strip().lower(), nome.strip()
-    if not __import__("re").fullmatch(r"[a-z0-9._@-]{3,60}", usuario) or len(nome) < 2:
+    if not re.fullmatch(r"[a-z0-9._@-]{3,60}", usuario) or len(nome) < 2:
         raise DomainValidationError("Informe um usuário e nome válidos.")
     if db.q("SELECT 1 FROM usuarios WHERE usuario=?", (usuario,)):
         raise DomainValidationError("Esse usuário já existe.")
@@ -135,9 +136,9 @@ def listar_convites(conta_id: str) -> list[dict]:
 
 def revogar_convite(administrador: dict, usuario: str) -> None:
     alteradas = db.alterar("""UPDATE convites_usuarios SET revogado_em=?
-        WHERE token_hash=? AND conta_id=? AND consumido_em IS NULL
+        WHERE usuario=? AND conta_id=? AND consumido_em IS NULL
           AND revogado_em IS NULL""",
-        (time.time(), _hash(token), administrador["conta_id"]))
+        (time.time(), usuario, administrador["conta_id"]))
     if alteradas != 1:
         raise ResourceNotFoundError("Convite não encontrado ou já encerrado.")
 
