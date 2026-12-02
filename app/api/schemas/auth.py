@@ -35,3 +35,10 @@ class UsuarioPublicoResponse(BaseResponse):
     usuario: str
     nome: str
     perfil: str
+
+
+class AlterarWorkspacesUsuarioRequest(BaseRequest):
+    """Definição integral de vínculos por administrador da mesma conta."""
+    usuario: str
+    restrito: bool
+    workspaces: list[str]
