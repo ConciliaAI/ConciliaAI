@@ -21,6 +21,29 @@ Esta branch implementa quatro etapas de segurança, testadas localmente antes da
 
 As alterações permanecem na branch `feature/seguranca-e-engenharia-de-dados`, **sem merge na `develop`**. A gestão por convite em produção não envia e-mail automaticamente; o administrador deve compartilhar o link. A documentação de implementação e validação está em [docs/PLANO_SEGURANCA_DADOS.md](docs/PLANO_SEGURANCA_DADOS.md).
 
+## Engenharia de Dados — DADOS.01 a DADOS.03 (primeira implementação)
+
+Implementadas em conjunto nesta branch, **ainda aguardando execução dos novos testes no ambiente local**:
+
+| Etapa | Implementação | Compatibilidade e limite atual |
+|---|---|---|
+| **DADOS.01 — Integridade/rastreabilidade** | Arquivos originais de novos envios recebem manifesto append-only (SHA-256, tamanho, workspace, envio e caminho portátil). Na leitura, um original com manifesto divergente é rejeitado. | Arquivos antigos continuam legíveis, sem hash retroativo; migrá-los exige procedimento e backup próprios. Arquivos derivados, como miniaturas, não recebem manifesto de original. |
+| **DADOS.02 — Modelo fiscal canônico** | Nova representação `v1.0` para NFS-e, NF-e 55, NFC-e 65, CT-e 57, contratos e aditivos, com campos comuns, proveniência disponível, valores textuais e hash de origem quando conhecido. Persistida em `registros_canonicos`. | Somente novos registros entram automaticamente; parsers, tabelas originais e APIs existentes permanecem. A proveniência ainda depende do nível de detalhe fornecido por cada parser. |
+| **DADOS.03 — Decimal** | Conciliação usa `Decimal`, arredondamento `ROUND_HALF_UP` por centavo, e novos registros monetários ganham colunas textuais `*_decimal`. | As colunas legadas `REAL` e os retornos JSON numéricos continuam por compatibilidade. Não houve conversão em massa de dados históricos; precisão anterior não pode ser reconstruída sem a fonte. |
+
+**Teste das três fases em conjunto (Windows, raiz do projeto):**
+```bat
+git pull --ff-only origin feature/seguranca-e-engenharia-de-dados
+.\\.venv\\Scripts\\python.exe -m pytest -q tests/test_dados_01_02_03.py tests/test_conciliacao.py tests/test_parsers_fiscais.py tests/test_arquivos.py
+.\\.venv\\Scripts\\python.exe -m pytest -q tests
+cd frontend
+npm test
+npm run build
+cd ..
+```
+
+**Importante:** validar em base de testes antes de utilizar dados reais. O manifesto é imutável no banco, mas não equivale a armazenamento WORM nem a assinatura digital com carimbo de tempo externo. As tabelas aditivas preservam os dados legados; recomenda-se backup, verificação de migração PostgreSQL e homologação do fluxo completo. Mais detalhes em [docs/PLANO_SEGURANCA_DADOS.md](docs/PLANO_SEGURANCA_DADOS.md).
+
 ## O problema
 
 Grandes empresas contratam dezenas de micro e pequenas empresas. Cada uma manda contratos, aditivos e notas fiscais, muitas vezes digitalizados, fora de ordem e num arquivo só. Alguém precisa separar, ler e conferir se o que foi cobrado bate com o que foi contratado. Desde 01/11/2026 (Resolução CGSN nº 191/2026, premissa da proposta), MEI e empresas do Simples emitem NFS-e só pelo Emissor Nacional: o XML padronizado facilita a conferência automática.
