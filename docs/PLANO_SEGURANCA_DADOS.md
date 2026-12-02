@@ -7,7 +7,7 @@ Branch de trabalho: `feature/seguranca-e-engenharia-de-dados`, originada da `dev
 | SEG.01 — credenciais demonstrativas em produção | Implementado | `tests/test_seg01.py` |
 | SEG.03a — cookies Secure e proteção por origem | Implementado, aguardando homologação | `tests/test_seg03.py` |
 | SEG.03b — renovação de sessão e revogação ampliada | Renovação após 10h e limite absoluto de 24h implementados; aguardando homologação e testes | `tests/test_seg03_automatico.py`, `frontend/src/sessao.test.js` |
-| SEG.02 — matriz RBAC / operações e workspace | Primeira fase implementada; testes e homologação pendentes | `app/api/permissoes.py`, `tests/test_seg02_rbac.py`, `tests/test_isolamento.py` |
+| SEG.02 — matriz RBAC / operações e workspace | Duas fases implementadas; execução e homologação da fase 2 pendentes | `tests/test_seg02_rbac.py`, `tests/test_seg02_workspaces.py`, `tests/test_isolamento.py` |
 | SEG.04 — cadastros, convites e escalonamento de perfil | Pendente | Testes futuros |
 | DADOS.01 — rastreabilidade e preservação de originais | A auditar | Testes futuros |
 | DADOS.02 — modelo canônico de dados fiscais | Pendente | Testes futuros |
@@ -112,3 +112,26 @@ cd ..
 ```
 
 Não integrar à `develop` antes da homologação. A matriz por operação é um primeiro incremento da SEG.02, não o encerramento de todo o RBAC.
+
+## SEG.02 — Segunda fase: vínculos individuais de workspace
+
+- Uma política por usuário é armazenada em `politicas_workspace_usuario`. Os vínculos permitidos são persistidos em `usuario_workspaces`, com chave composta `(usuario, ws)`.
+- **Compatibilidade com contas existentes:** ausência de política mantém acesso aos workspaces da mesma conta. Um administrador pode ativar explicitamente o modo restrito para `operador` ou `revisor`. Política restrita sem workspaces concede **zero** acesso. Novos clientes não são automaticamente liberados ao usuário restrito.
+- Administradores conservam acesso integral à conta, evitando bloqueio administrativo acidental. Os vínculos são validados no servidor: não é possível atribuir workspace de outra conta nem configurar usuário alheio. Atualização atômica substitui o conjunto integral, evitando concessões parciais.
+- `GET /api/usuarios/workspaces?usuario=...` e `POST /api/usuarios/workspaces` são exclusivos de administradores. A tela **Configurações → Usuários** oferece seleção de usuário, modo restrito e lista de clientes.
+- O middleware verifica conta **e** vínculo individual em toda rota com workspace direto ou recurso por ID. Rotas de recursos não autorizados respondem `404`, como recursos inexistentes.
+- `GET /api/estado` mostra somente os workspaces autorizados e contagens agregadas sobre eles; a interface não apresenta clientes ocultos.
+- Os tokens de integração ERP continuam com suas próprias permissões de workspace e não são afetados pela ACL de usuários humanos.
+- **Pendente:** executar os testes em SQLite e, quando possível, PostgreSQL; homologar a tela e o comportamento em duas sessões reais. Não foi realizado merge para `develop`.
+
+### Comandos de validação — Windows, na raiz
+
+```bat
+git pull --ff-only origin feature/seguranca-e-engenharia-de-dados
+.\\.venv\\Scripts\\python.exe -m pytest -q tests/test_seg02_workspaces.py tests/test_seg02_rbac.py tests/test_isolamento.py
+.\\.venv\\Scripts\\python.exe -m pytest -q tests
+cd frontend
+npm test
+npm run build
+cd ..
+```
