@@ -18,7 +18,7 @@ PUBLICAS = {"/api/login", "/api/estado", "/api/sair", "/api/contas"}
 
 # Separação entre empresas: tudo é negado, menos o que está nestas duas listas.
 # 1. Rotas sem um recurso no caminho: cada uma usa a conta de quem entrou (e não o que vem no pedido).
-SEM_RECURSO = {"/api/usuarios", "/api/clientes", "/api/integracoes", "/api/webhooks"}
+SEM_RECURSO = {"/api/usuarios", "/api/clientes", "/api/integracoes", "/api/webhooks", "/api/sessao/renovar"}
 # 2. Recursos: de qual workspace é cada um. Um tipo novo de rota precisa entrar aqui; senão, responde 404.
 _DONO = {
     "docs": "SELECT ws FROM docs WHERE id=?",
