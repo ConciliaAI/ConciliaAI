@@ -9,6 +9,7 @@ import hashlib
 import logging
 import os
 import time
+import threading
 
 from fastapi import Request
 
@@ -17,6 +18,9 @@ from .. import db
 log = logging.getLogger("concilia.rate_limit")
 
 JANELA_SEGUNDOS = 60
+_trava_limpeza = threading.Lock()
+_ultima_limpeza = 0
+
 LIMITES = {
     "login": 10,
     "cadastro": 5,
@@ -82,14 +86,20 @@ def consumir_limite(request: Request) -> int | None:
         return JANELA_SEGUNDOS
 
     if permitido:
-        # Limpeza oportunista e limitada ao histórico já expirado.
-        try:
-            db.alterar(
-                "DELETE FROM api_rate_limits WHERE atualizado_em < ?",
-                (agora - 2 * JANELA_SEGUNDOS,),
-            )
-        except Exception:
-            log.warning("Não foi possível limpar contadores antigos do rate limiting")
+        # A limpeza é oportunista, no máximo uma vez por minuto por processo,
+        # para não transformar cada requisição em uma escrita adicional.
+        global _ultima_limpeza
+        if agora - _ultima_limpeza >= JANELA_SEGUNDOS:
+            with _trava_limpeza:
+                if agora - _ultima_limpeza >= JANELA_SEGUNDOS:
+                    try:
+                        db.alterar(
+                            "DELETE FROM api_rate_limits WHERE atualizado_em < ?",
+                            (agora - 2 * JANELA_SEGUNDOS,),
+                        )
+                        _ultima_limpeza = agora
+                    except Exception:
+                        log.warning("Não foi possível limpar contadores antigos do rate limiting")
         return None
 
     return max(1, fim_janela - agora)
