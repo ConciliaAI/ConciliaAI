@@ -16,6 +16,8 @@ import logging
 import os
 import tempfile
 import threading
+import time
+from weakref import WeakValueDictionary
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
@@ -32,6 +34,21 @@ _pendentes = set()
 _trava = threading.Lock()
 _http_cliente = None
 _http_trava = threading.Lock()
+
+# O Windows não permite substituir um destino aberto por outra thread.
+# Locks por arquivo preservam concorrência entre destinos diferentes.
+_travas_arquivos: WeakValueDictionary[str, threading.RLock] = WeakValueDictionary()
+_trava_registro_arquivos = threading.Lock()
+
+
+def _trava_arquivo(caminho) -> threading.RLock:
+    identificador = os.path.normcase(os.path.abspath(os.fspath(caminho)))
+    with _trava_registro_arquivos:
+        trava = _travas_arquivos.get(identificador)
+        if trava is None:
+            trava = threading.RLock()
+            _travas_arquivos[identificador] = trava
+        return trava
 
 
 def ativo() -> bool:
@@ -72,7 +89,16 @@ def _gravar_atomico(destino: Path, conteudo: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(conteudo)
-        os.replace(temporario, destino)
+        # Antivírus e processos externos podem abrir o destino temporariamente.
+        # Retentativas limitadas apenas no Windows; não ocultam erro permanente.
+        for tentativa in range(6):
+            try:
+                os.replace(temporario, destino)
+                break
+            except PermissionError:
+                if os.name != "nt" or tentativa == 5:
+                    raise
+                time.sleep(0.02 * (tentativa + 1))
     except BaseException:
         try:
             temporario.unlink(missing_ok=True)
@@ -84,7 +110,8 @@ def _gravar_atomico(destino: Path, conteudo: bytes) -> None:
 def gravar(caminho, conteudo: bytes):
     """Grava criptografado. A troca é feita de uma vez: uma queda no meio não deixa o arquivo pela metade."""
     destino = Path(caminho)
-    _gravar_atomico(destino, cofre.cifrar(conteudo, _contexto(destino)))
+    with _trava_arquivo(destino):
+        _gravar_atomico(destino, cofre.cifrar(conteudo, _contexto(destino)))
 
 
 def ler(caminho) -> bytes | None:
@@ -92,8 +119,14 @@ def ler(caminho) -> bytes | None:
     arq = local(caminho)
     if not arq or not arq.exists():
         return None
-    conteudo = arq.read_bytes()
-    return cofre.decifrar(conteudo, _contexto(arq)) if cofre.cifrado(conteudo) else conteudo
+    with _trava_arquivo(arq):
+        conteudo = arq.read_bytes()
+    aberto = cofre.decifrar(conteudo, _contexto(arq)) if cofre.cifrado(conteudo) else conteudo
+    # Apenas originais com manifesto são verificados; arquivos legados não
+    # ganham hash retroativo sem uma migração auditável.
+    from .services import integridade_service
+    integridade_service.conferir(str(arq), aberto)
+    return aberto
 
 
 # ------------------------------------------------------------------ HTTP do Storage
@@ -140,7 +173,8 @@ def garantir_bucket():
 def _subir(local: Path, k: str) -> bool:
     """Manda o arquivo como está no disco (criptografado). Devolve se o Storage aceitou."""
     try:
-        conteudo = local.read_bytes()
+        with _trava_arquivo(local):
+            conteudo = local.read_bytes()
         if not cofre.cifrado(conteudo):  # arquivo antigo: nunca sobe aberto
             conteudo = cofre.cifrar(conteudo, _contexto(k))
         garantir_bucket()
@@ -191,7 +225,9 @@ def local(caminho) -> Path | None:
         return None
     if r.status_code != 200:
         return None
-    _gravar_atomico(destino, r.content)
+    with _trava_arquivo(destino):
+        if not destino.exists():
+            _gravar_atomico(destino, r.content)
     return destino
 
 
@@ -202,7 +238,8 @@ def apagar(caminhos):
         destino = caminho_local(c)
         if destino:
             try:
-                destino.unlink(missing_ok=True)
+                with _trava_arquivo(destino):
+                    destino.unlink(missing_ok=True)
             except OSError:
                 pass
         if chave(c):

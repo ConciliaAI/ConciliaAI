@@ -31,6 +31,21 @@ def carregar_env():
 
 carregar_env()
 
+# Ambiente explícito: testes e demonstrações podem usar contas fictícias;
+# produção jamais deve criar ou autenticar usuários da conta demo.
+AMBIENTE = os.environ.get("CONCILIA_AMBIENTE", "desenvolvimento").strip().lower()
+if AMBIENTE not in {"desenvolvimento", "teste", "demonstracao", "producao"}:
+    raise RuntimeError("CONCILIA_AMBIENTE inválido: use desenvolvimento, teste, demonstracao ou producao.")
+PRODUCAO = AMBIENTE == "producao"
+
+# Origens exatas (esquema + host + porta) autorizadas a alterar dados por
+# sessão de navegador em produção. Não confiar em cabeçalhos do proxy.
+ORIGENS_PERMITIDAS = frozenset(
+    origem.strip().rstrip("/")
+    for origem in os.environ.get("CONCILIA_ORIGENS_PERMITIDAS", "").split(",")
+    if origem.strip()
+)
+
 # Banco: sem DATABASE_URL, SQLite em dados/concilia.db. Com DATABASE_URL (postgresql://...), Postgres,
 # por exemplo o do Supabase (Project Settings → Database → Connection string → Session pooler).
 BANCO_URL = os.environ.get("DATABASE_URL", "").strip()

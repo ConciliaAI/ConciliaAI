@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
+
+from .monetario import limite_com_tolerancia, valor_registro
 
 from .shared import (
     chave_nome,
@@ -146,30 +149,37 @@ def avaliar_nota(
             f"Emissão entre {periodo}",
             formatar_data_br(nota["data_emissao"]),
         ))
-    if c["valor_mensal"] and nota["valor"] is not None:
-        base = c["valor_mensal"] * (1 + tolerancia / 100)
+    mensal = valor_registro(c, "valor_mensal")
+    cobrado = valor_registro(nota, "valor")
+    if mensal is not None and mensal != 0 and cobrado is not None:
         ads = aditivos_do_contrato(c, aditivos)
         vigentes = [
-            a
-            for a in ads
-            if a["valor_adicional"] and no_periodo(nota["data_emissao"], a["vigencia_inicio"], a["vigencia_fim"])
+            a for a in ads
+            if (valor_registro(a, "valor_adicional") or Decimal("0.00")) != 0
+            and no_periodo(nota["data_emissao"], a["vigencia_inicio"], a["vigencia_fim"])
         ]
-        fora = [a for a in ads if a["valor_adicional"] and a not in vigentes]
-        limite = base + sum(a["valor_adicional"] for a in vigentes)
-        if nota["valor"] > limite + 0.009:
-            msg = f"A nota cobra {formatar_brl(nota['valor'])}, mas o contrato {c['numero'] or ''} prevê {formatar_brl(c['valor_mensal'])} por mês"
+        fora = [
+            a for a in ads
+            if (valor_registro(a, "valor_adicional") or Decimal("0.00")) != 0
+            and a not in vigentes
+        ]
+        base = limite_com_tolerancia(mensal, tolerancia)
+        aditivos_valores = [valor_registro(a, "valor_adicional") for a in vigentes]
+        limite = base + sum(aditivos_valores, Decimal("0.00"))
+        if cobrado > limite:
+            msg = f"A nota cobra {formatar_brl(cobrado)}, mas o contrato {c['numero'] or ''} prevê {formatar_brl(mensal)} por mês"
             if vigentes:
-                msg += f" mais {formatar_brl(sum(a['valor_adicional'] for a in vigentes))} de aditivo vigente"
-            msg += f". Diferença de {formatar_brl(nota['valor'] - limite)}."
+                msg += f" mais {formatar_brl(sum(aditivos_valores, Decimal('0.00')))} de aditivo vigente"
+            msg += f". Diferença de {formatar_brl(cobrado - limite)}."
             if fora:
                 a = fora[0]
                 msg += (
-                    f" O aditivo {a['numero'] or ''} (+{formatar_brl(a['valor_adicional'])}) não estava vigente "
+                    f" O aditivo {a['numero'] or ''} (+{formatar_brl(valor_registro(a, 'valor_adicional'))}) não estava vigente "
                     f"na data da nota ({formatar_data_br(a['vigencia_inicio'])} a {formatar_data_br(a['vigencia_fim'])})."
                 )
             esperado = f"Até {formatar_brl(limite)}" + (f" (com tolerância de {tolerancia:g}%)" if tolerancia else "")
-            achados.append(("VALOR_DIVERGENTE", msg, esperado, formatar_brl(nota["valor"])))
-        elif nota["valor"] > base + 0.009 and vigentes:
+            achados.append(("VALOR_DIVERGENTE", msg, esperado, formatar_brl(cobrado)))
+        elif cobrado > base and vigentes:
             obs = (
                 f"Valor acima do mensal coberto pelo aditivo {', '.join(a['numero'] or '' for a in vigentes)} "
                 "(vigente na data da nota)."

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .. import auth, config, db, ia, seed
 from ..core.errors import AuthorizationError, DomainValidationError
-from .common import documentos_da_conta
+from .workspace_acl import listar_permitidos
 
 
 def login(usuario, senha) -> tuple[str, dict]:
@@ -64,6 +64,15 @@ def obter_estado(usuario: dict | None) -> dict:
     conta = db.q("SELECT id, nome FROM contas WHERE id=?", (conta_id,), um=True) if conta_id else None
     if not conta:
         usuario = None
+    permitidos = listar_permitidos({**usuario, "conta_id": conta_id}) if usuario else []
+    # Não divulgar nem contagens globais de clientes ocultos por política.
+    quantidade_documentos = (
+        db.q("SELECT COUNT(*) c FROM docs WHERE ws=?", (permitidos[0]["id"],), um=True)["c"]
+        if len(permitidos) == 1 else
+        sum(db.q("SELECT COUNT(*) c FROM docs WHERE ws=?", (w["id"],), um=True)["c"]
+            for w in permitidos)
+    )
+
     return {
         "claude_configurado": config.ia_configurada(),
         "modelo": ia.resumo(),
@@ -74,14 +83,12 @@ def obter_estado(usuario: dict | None) -> dict:
         "conta": (
             {
                 **conta,
-                "documentos": documentos_da_conta(conta_id),
+                "documentos": quantidade_documentos,
                 "limite_documentos": config.LIMITE_DOCUMENTOS,
             }
             if usuario
             else None
         ),
         # Só os workspaces (clientes) da conta de quem entrou.
-        "clientes": db.q("SELECT * FROM workspaces WHERE conta_id=? ORDER BY ordem", (conta_id,))
-        if usuario
-        else [],
+        "clientes": permitidos,
     }

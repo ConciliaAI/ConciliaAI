@@ -35,8 +35,27 @@ from .domain.estados import (
 )
 from .seed import CONTA_DEMO
 
+# Senhas legadas de demonstração não podem ser usadas por contas reais em produção.
+SENHAS_DEMONSTRACAO = frozenset({"admin123", "revisor123", "operador123"})
+
 COOKIE = "concilia_sessao"
 DURACAO = 12 * 3600
+RENOVAR_APOS = 10 * 3600
+LIMITE_ABSOLUTO = 24 * 3600
+
+
+def _agora_sessao() -> float:
+    return time.time()
+
+
+def _inicio_sessao(dados: dict) -> float:
+    """Cookies antigos tinham apenas expiração de 12 horas."""
+    return float(dados.get("inicio", float(dados["exp"]) - DURACAO))
+
+
+def _fim_absoluto(dados: dict) -> float:
+    return min(float(dados.get("abs_exp", _inicio_sessao(dados) + LIMITE_ABSOLUTO)),
+               _inicio_sessao(dados) + LIMITE_ABSOLUTO)
 
 
 def _segredo() -> bytes:
@@ -64,7 +83,9 @@ def confere_senha(senha: str, guardado: str) -> bool:
 
 
 def criar_usuarios_padrao():
-    """Contas de demonstração. Senhas vêm do .env (CONCILIA_SENHA_ADMIN etc.) ou do padrão abaixo."""
+    """Cria usuários demonstrativos exclusivamente fora de produção."""
+    if config.PRODUCAO:
+        return  # Nunca cria nem altera credenciais demonstrativas em produção.
     padrao = {"admin": ("Administrador", "admin123"), "revisor": ("Revisora", "revisor123"),
               "operador": ("Operador", "operador123")}
     sem_env = [u for u in padrao if not os.environ.get(f"CONCILIA_SENHA_{u.upper()}", "").strip()]
@@ -93,6 +114,8 @@ def validar_usuario(usuario, nome, senha, perfil="operador") -> tuple[str, str]:
         raise DomainValidationError("Informe o nome da pessoa.")
     if len(senha) < 8:
         raise DomainValidationError("A senha precisa ter pelo menos 8 caracteres.")
+    if config.PRODUCAO and senha in SENHAS_DEMONSTRACAO:
+        raise DomainValidationError("Não é permitido usar uma senha demonstrativa em produção.")
     if perfil not in PERFIS:
         raise DomainValidationError("Perfil inválido.")
     if db.q("SELECT 1 FROM usuarios WHERE usuario=?", (usuario,)):
@@ -123,9 +146,68 @@ def conta_do_usuario(usuario: str) -> str | None:
     return r["conta_id"] if r else None
 
 
-def sessao_para(publico: dict) -> str:
-    """Token de sessão para um usuário que acabou de se identificar (login ou criação da conta)."""
-    return _assinar({**publico, "exp": time.time() + DURACAO, "sid": secrets.token_hex(16)})
+def _versao_sessao(usuario: str) -> int:
+    """Versão vigente da sessão; usuários antigos começam na versão zero."""
+    r = db.q("SELECT versao FROM versoes_sessao_usuario WHERE usuario=?", (usuario,), um=True)
+    return int(r["versao"]) if r else 0
+
+
+def sessao_para(publico: dict, *, inicio: float | None = None) -> str:
+    """Expiração deslizante de 12h sem ultrapassar 24h desde o login inicial."""
+    agora = _agora_sessao()
+    inicio = agora if inicio is None else inicio
+    fim = inicio + LIMITE_ABSOLUTO
+    if agora >= fim:
+        raise AuthenticationError("Prazo máximo da sessão encerrado. Entre novamente.",
+                                  code=ErrorCode.AUTH_REQUIRED)
+    return _assinar({**publico, "inicio": inicio, "emitido_em": agora,
+                    "abs_exp": fim, "exp": min(agora + DURACAO, fim),
+                    "sid": secrets.token_hex(16),
+                    "sv": _versao_sessao(publico["usuario"])})
+
+
+def metadados_sessao(token: str) -> dict:
+    """Prazos públicos, nunca retorna cookie ou SID."""
+    dados = _ler(token)
+    if not dados:
+        raise AuthenticationError("Sessão inválida ou expirada.", code=ErrorCode.AUTH_REQUIRED)
+    return {"expira_em": dados["exp"],
+            "renovar_em": float(dados.get("emitido_em", _inicio_sessao(dados))) + RENOVAR_APOS,
+            "limite_absoluto_em": _fim_absoluto(dados)}
+
+
+def status_sessao(request: Request) -> dict:
+    token = request.cookies.get(COOKIE)
+    dados = _ler(token) if token else None
+    if not dados:
+        raise AuthenticationError("Sessão inválida.", code=ErrorCode.AUTH_REQUIRED)
+    conta = conta_do_usuario(dados["usuario"])
+    if not conta or (config.PRODUCAO and conta == CONTA_DEMO):
+        raise AuthenticationError("Sessão inválida.", code=ErrorCode.AUTH_REQUIRED)
+    return metadados_sessao(token)
+
+
+def max_age_cookie(token: str) -> int:
+    prazo = metadados_sessao(token)["expira_em"]
+    return max(1, min(DURACAO, int(prazo - _agora_sessao() + 0.999)))
+
+
+def encerrar_todas_sessoes(usuario: str) -> None:
+    """Invalida as sessões antigas do usuário, preservando as de outras pessoas.
+
+    A nova versão fica no banco compartilhado (SQLite ou PostgreSQL).
+    Até cookies legados sem sv pertencem à versão zero.
+    """
+    def revogar(_conn):
+        db.x("INSERT OR IGNORE INTO versoes_sessao_usuario(usuario, versao) VALUES(?, 0)", (usuario,))
+        alteradas = db.alterar(
+            "UPDATE versoes_sessao_usuario SET versao=versao+1 WHERE usuario=?",
+            (usuario,),
+        )
+        if alteradas != 1:
+            raise AuthenticationError("Usuário não encontrado.", code=ErrorCode.AUTH_REQUIRED)
+
+    db.transacao(revogar)
 
 
 def _assinar(dados: dict) -> str:
@@ -143,7 +225,9 @@ def _ler(token: str) -> dict | None:
     if not hmac.compare_digest(certo, assinatura):
         return None
     dados = json.loads(base64.urlsafe_b64decode(corpo.encode()))
-    if dados.get("exp", 0) <= time.time():
+    if dados.get("exp", 0) <= _agora_sessao() or _fim_absoluto(dados) <= _agora_sessao():
+        return None
+    if not dados.get("usuario") or dados.get("sv", 0) != _versao_sessao(dados["usuario"]):
         return None
     if dados.get("sid") and db.q("SELECT 1 FROM sessoes_encerradas WHERE sid=?", (dados["sid"],)):
         return None  # a pessoa clicou em "Sair": o cookie copiado antes não vale mais
@@ -181,7 +265,9 @@ def entrar(usuario, senha) -> tuple[str, dict]:
             espera = int(BLOQUEIO_SEGUNDOS - (agora - recentes[0])) // 60 + 1
             raise RateLimitError(f"Muitas tentativas erradas. Tente de novo em {espera} min.")
     u = db.q("SELECT * FROM usuarios WHERE usuario=?", (usuario,), um=True)
-    if not u or not confere_senha(senha, u["senha_hash"]):
+    if not u or (config.PRODUCAO and (
+        u["conta_id"] == CONTA_DEMO or senha in SENHAS_DEMONSTRACAO
+    )) or not confere_senha(senha, u["senha_hash"]):
         with _trava_login:
             atual = [t for t in _erros_login.get(usuario, []) if agora - t < BLOQUEIO_SEGUNDOS]
             _erros_login[usuario] = [*atual, agora]
@@ -190,6 +276,46 @@ def entrar(usuario, senha) -> tuple[str, dict]:
         _erros_login.pop(usuario, None)
     publico = {"usuario": u["usuario"], "nome": u["nome"], "perfil": u["perfil"]}
     return sessao_para(publico), publico
+
+
+def renovar_sessao(request: Request) -> str:
+    """Rotaciona a sessão: invalida atomicamente o SID antigo e cria outro.
+
+    Evita que duas renovações concorrentes reaproveitem o mesmo token.
+    A sessão nova tem duração fixa de DURACAO, contada da renovação.
+    """
+    token = request.cookies.get(COOKIE)
+    dados = _ler(token) if token else None
+    if not dados or not dados.get("sid") or not dados.get("usuario"):
+        raise AuthenticationError(
+            "Sessão inválida ou expirada. Entre novamente.",
+            code=ErrorCode.AUTH_REQUIRED,
+        )
+    if config.PRODUCAO and conta_do_usuario(dados["usuario"]) == CONTA_DEMO:
+        raise AuthenticationError("Sessão demonstrativa não permitida.", code=ErrorCode.AUTH_REQUIRED)
+    # Conservar dados atuais da pessoa no banco, em vez de reemitir perfis
+    # antigos que possam ter permanecido no cookie.
+    atual = db.q(
+        "SELECT usuario, nome, perfil FROM usuarios WHERE usuario=?",
+        (dados["usuario"],), um=True,
+    )
+    if not atual:
+        raise AuthenticationError("Usuário não encontrado.", code=ErrorCode.AUTH_REQUIRED)
+
+    def rotacionar(conn):
+        # Revogação global pode ocorrer entre a leitura do cookie e a transação.
+        if dados.get("sv", 0) != _versao_sessao(dados["usuario"]):
+            raise AuthenticationError("Sessão revogada.", code=ErrorCode.AUTH_REQUIRED)
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO sessoes_encerradas(sid, exp)
+               VALUES(?,?)""",
+            (dados["sid"], dados["exp"]),
+        )
+        if cur.rowcount != 1:
+            raise AuthenticationError("Sessão já renovada ou encerrada.", code=ErrorCode.AUTH_REQUIRED)
+        return sessao_para(dict(atual), inicio=_inicio_sessao(dados))
+
+    return db.transacao(rotacionar)
 
 
 def sair(request: Request):
@@ -203,7 +329,7 @@ def sair(request: Request):
 
 def usuario_livre() -> dict | None:
     """No acesso livre, quem chega sem sessão entra como o usuário de demonstração configurado."""
-    if not config.ACESSO_LIVRE:
+    if config.PRODUCAO or not config.ACESSO_LIVRE:
         return None
     u = db.q("SELECT usuario, nome, perfil FROM usuarios WHERE usuario=?", (config.USUARIO_LIVRE,), um=True)
     return dict(u) if u else None
@@ -211,7 +337,19 @@ def usuario_livre() -> dict | None:
 
 def usuario_da_requisicao(request: Request) -> dict | None:
     token = request.cookies.get(COOKIE)
-    return (_ler(token) if token else None) or usuario_livre()
+    usuario = (_ler(token) if token else None) or usuario_livre()
+    if not usuario:
+        return None
+    # SEG.02: a permissão nunca vem do perfil gravado no cookie.
+    # Uma mudança/revogação no banco vale imediatamente para todas as rotas.
+    atual = db.q("SELECT usuario, nome, perfil, conta_id FROM usuarios WHERE usuario=?",
+                 (usuario["usuario"],), um=True)
+    if not atual or not atual["conta_id"] or (
+        config.PRODUCAO and atual["conta_id"] == CONTA_DEMO
+    ):
+        return None
+    return {**usuario, "nome": atual["nome"], "perfil": atual["perfil"],
+            "conta_id": atual["conta_id"]}
 
 
 def exigir(request: Request, perfil_minimo: str) -> dict:

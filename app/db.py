@@ -382,6 +382,57 @@ CREATE TABLE IF NOT EXISTS usuarios(usuario TEXT PRIMARY KEY, nome TEXT, perfil 
 -- (os clientes dessa empresa) pertencem a uma conta, e ninguém enxerga os workspaces de outra conta.
 CREATE TABLE IF NOT EXISTS contas(id TEXT PRIMARY KEY, nome TEXT NOT NULL, criado_em TEXT);
 CREATE TABLE IF NOT EXISTS sessoes_encerradas(sid TEXT PRIMARY KEY, exp REAL);
+-- Versão por usuário: revoga atomicamente todas as sessões, inclusive as não rastreadas.
+CREATE TABLE IF NOT EXISTS versoes_sessao_usuario(
+  usuario TEXT PRIMARY KEY, versao INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY(usuario) REFERENCES usuarios(usuario) ON DELETE CASCADE
+);
+-- ACL por usuário. Ausência na tabela de políticas preserva acesso legado à conta.
+-- Política restrita com zero vínculos significa nenhum workspace permitido.
+CREATE TABLE IF NOT EXISTS politicas_workspace_usuario(
+  usuario TEXT PRIMARY KEY,
+  restrito INTEGER NOT NULL CHECK(restrito IN (0,1)),
+  FOREIGN KEY(usuario) REFERENCES usuarios(usuario) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS usuario_workspaces(
+  usuario TEXT NOT NULL, ws TEXT NOT NULL,
+  PRIMARY KEY(usuario, ws),
+  FOREIGN KEY(usuario) REFERENCES usuarios(usuario) ON DELETE CASCADE,
+  FOREIGN KEY(ws) REFERENCES workspaces(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS i_usuario_workspaces_ws ON usuario_workspaces(ws);
+-- Convites são armazenados exclusivamente como hash SHA-256; nunca em claro.
+CREATE TABLE IF NOT EXISTS convites_usuarios(
+  token_hash TEXT PRIMARY KEY, conta_id TEXT NOT NULL,
+  usuario TEXT NOT NULL, nome TEXT NOT NULL, perfil TEXT NOT NULL,
+  workspaces_json TEXT NOT NULL, restrito INTEGER NOT NULL,
+  criado_por TEXT NOT NULL, criado_em REAL NOT NULL,
+  expira_em REAL NOT NULL, consumido_em REAL, revogado_em REAL,
+  FOREIGN KEY(conta_id) REFERENCES contas(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS i_convites_usuarios_conta ON convites_usuarios(conta_id);
+CREATE TABLE IF NOT EXISTS auditoria_seguranca(
+  id TEXT PRIMARY KEY, conta_id TEXT NOT NULL,
+  acao TEXT NOT NULL, ator TEXT NOT NULL, alvo TEXT NOT NULL,
+  perfil_anterior TEXT, perfil_novo TEXT, quando REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS i_auditoria_seguranca_conta ON auditoria_seguranca(conta_id, quando);
+
+-- DADOS.01: manifesto de integridade sobre bytes originais, por caminho interno.
+CREATE TABLE IF NOT EXISTS manifestos_originais(
+  caminho TEXT PRIMARY KEY, ws TEXT NOT NULL, envio_id INT NOT NULL,
+  nome TEXT NOT NULL, sha256 TEXT NOT NULL, tamanho INTEGER NOT NULL,
+  criado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS i_manifestos_envio ON manifestos_originais(ws, envio_id);
+-- DADOS.02: representação canônica aditiva, preserva as tabelas e parsers atuais.
+CREATE TABLE IF NOT EXISTS registros_canonicos(
+  origem_tabela TEXT NOT NULL, origem_id INTEGER NOT NULL,
+  ws TEXT NOT NULL, versao TEXT NOT NULL,
+  dados_json TEXT NOT NULL, criado_em TEXT NOT NULL,
+  PRIMARY KEY(origem_tabela, origem_id)
+);
+CREATE INDEX IF NOT EXISTS i_canonicos_ws ON registros_canonicos(ws, origem_tabela);
 -- Conciliação: a nota fiscal é o centro; contratos e aditivos são a referência.
 CREATE TABLE IF NOT EXISTS fornecedores(
   id INTEGER PRIMARY KEY, ws TEXT, cnpj TEXT, nome TEXT, criado_em TEXT, UNIQUE(ws, cnpj));
@@ -532,6 +583,17 @@ BEFORE DELETE ON integracao_eventos
 BEGIN
   SELECT RAISE(ABORT, 'Historico de auditoria e imutavel');
 END;
+-- Manifestos são registros append-only e não podem ser sobrescritos.
+CREATE TRIGGER IF NOT EXISTS trg_manifestos_sem_update
+BEFORE UPDATE ON manifestos_originais
+BEGIN
+  SELECT RAISE(ABORT, 'Manifesto de origem e imutavel');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_manifestos_sem_delete
+BEFORE DELETE ON manifestos_originais
+BEGIN
+  SELECT RAISE(ABORT, 'Manifesto de origem e imutavel');
+END;
 """
 
 # As mesmas partes no Postgres. A busca guarda o texto sem acento num tsvector (trigger), e a auditoria
@@ -558,6 +620,12 @@ CREATE TRIGGER trg_integracao_eventos_sem_update BEFORE UPDATE ON integracao_eve
   FOR EACH ROW EXECUTE FUNCTION concilia_auditoria_imutavel();
 DROP TRIGGER IF EXISTS trg_integracao_eventos_sem_delete ON integracao_eventos;
 CREATE TRIGGER trg_integracao_eventos_sem_delete BEFORE DELETE ON integracao_eventos
+  FOR EACH ROW EXECUTE FUNCTION concilia_auditoria_imutavel();
+DROP TRIGGER IF EXISTS trg_manifestos_sem_update ON manifestos_originais;
+CREATE TRIGGER trg_manifestos_sem_update BEFORE UPDATE ON manifestos_originais
+  FOR EACH ROW EXECUTE FUNCTION concilia_auditoria_imutavel();
+DROP TRIGGER IF EXISTS trg_manifestos_sem_delete ON manifestos_originais;
+CREATE TRIGGER trg_manifestos_sem_delete BEFORE DELETE ON manifestos_originais
   FOR EACH ROW EXECUTE FUNCTION concilia_auditoria_imutavel();
 """
 
@@ -606,6 +674,9 @@ with _lock:
                            ("webhook_destinos", "host TEXT NOT NULL DEFAULT ''"),
                            ("usuarios", "conta_id TEXT"), ("workspaces", "conta_id TEXT"),
                            ("envios", "servidor TEXT"),
+                           ("notas", "valor_decimal TEXT"), ("notas", "valor_liquido_decimal TEXT"),
+                           ("contratos", "valor_mensal_decimal TEXT"), ("contratos", "valor_total_decimal TEXT"),
+                           ("aditivos", "valor_adicional_decimal TEXT"),
                            # Original criptografado; as colunas comuns ficam só com a cópia protegida.
                            ("paginas", "privado TEXT"), ("docs", "privado TEXT"), ("notas", "privado TEXT"),
                            ("documentos_fiscais", "privado TEXT"),

@@ -2,22 +2,23 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from .. import auth, db
+from .. import auth, config, db
 from ..core.errors import ErrorCode
-from ..services.common import workspace_da_conta
+from ..services.workspace_acl import workspace_permitido
 from .error_handlers import error_payload, obter_ou_gerar_request_id
 from .rate_limit import consumir_limite
 
-PUBLICAS = {"/api/login", "/api/estado", "/api/sair", "/api/contas"}
+PUBLICAS = {"/api/login", "/api/estado", "/api/sair", "/api/contas", "/api/convites/validar", "/api/convites/ativar"}
 
 # Separação entre empresas: tudo é negado, menos o que está nestas duas listas.
 # 1. Rotas sem um recurso no caminho: cada uma usa a conta de quem entrou (e não o que vem no pedido).
-SEM_RECURSO = {"/api/usuarios", "/api/clientes", "/api/integracoes", "/api/webhooks"}
+SEM_RECURSO = {"/api/usuarios", "/api/usuarios/workspaces", "/api/usuarios/perfil", "/api/convites", "/api/convites/criar", "/api/convites/revogar", "/api/clientes", "/api/integracoes", "/api/webhooks", "/api/sessao/status", "/api/sessao/renovar", "/api/sessao/encerrar-todas"}
 # 2. Recursos: de qual workspace é cada um. Um tipo novo de rota precisa entrar aqui; senão, responde 404.
 _DONO = {
     "docs": "SELECT ws FROM docs WHERE id=?",
@@ -56,9 +57,28 @@ def _resolver_acesso(request: Request, caminho: str) -> tuple[int, str, ErrorCod
     # Recurso de outra empresa responde igual a um que não existe.
     if caminho not in SEM_RECURSO:
         ws = workspace_do_caminho(caminho)
-        if not ws or not workspace_da_conta(ws, conta):
+        if not ws or not workspace_permitido(u, ws):
             return 404, "Não encontrado.", ErrorCode.NOT_FOUND
     return None
+
+
+def origem_autorizada(request: Request) -> bool:
+    """Valida Origin (ou Referer) com correspondência exata à lista confiável.
+
+    Verificação apenas em mutações autenticadas por cookie em produção.
+    Integrações Bearer não usam cookie e têm autenticação própria.
+    """
+    origem = request.headers.get("origin") or request.headers.get("referer")
+    if not origem:
+        return False
+    try:
+        p = urlsplit(origem)
+        if p.scheme not in ("https", "http") or not p.hostname or p.username or p.password:
+            return False
+        origem_normalizada = f"{p.scheme}://{p.netloc}".rstrip("/")
+    except ValueError:
+        return False
+    return origem_normalizada in config.ORIGENS_PERMITIDAS
 
 
 def registrar_middleware_isolamento(app: FastAPI) -> None:
@@ -66,6 +86,18 @@ def registrar_middleware_isolamento(app: FastAPI) -> None:
     async def exigir_login(request: Request, chamar):
         rid = obter_ou_gerar_request_id(request)
         caminho = request.scope["path"]  # o mesmo texto, já decodificado, que escolhe a rota
+
+        # Protege ações com cookie contra CSRF antes de executar as rotas.
+        # Teste/desenvolvimento continuam com o comportamento anterior.
+        if (config.PRODUCAO and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                and request.cookies.get(auth.COOKIE)
+                and not caminho.startswith("/api/erp/v1/")
+                and not origem_autorizada(request)):
+            return JSONResponse(
+                error_payload("Origem da requisição não autorizada.", ErrorCode.AUTH_FORBIDDEN),
+                status_code=403,
+                headers={"X-Request-Id": rid},
+            )
 
         espera = await run_in_threadpool(consumir_limite, request)
         if espera is not None:

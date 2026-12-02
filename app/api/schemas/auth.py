@@ -35,3 +35,37 @@ class UsuarioPublicoResponse(BaseResponse):
     usuario: str
     nome: str
     perfil: str
+
+
+class AlterarWorkspacesUsuarioRequest(BaseRequest):
+    """Definição integral de vínculos por administrador da mesma conta."""
+    usuario: str
+    restrito: bool
+    workspaces: list[str]
+
+
+class CriarConviteRequest(BaseRequest):
+    usuario: str
+    nome: str
+    perfil: str = "operador"
+    restrito: bool = True
+    workspaces: list[str] = Field(default_factory=list)
+
+
+class ValidarConviteRequest(BaseRequest):
+    token: str
+
+
+class AtivarConviteRequest(BaseRequest):
+    token: str
+    senha: str
+
+
+class RevogarConviteRequest(BaseRequest):
+    usuario: str
+
+
+class AlterarPerfilRequest(BaseRequest):
+    usuario: str
+    perfil: str
+    senha_admin: str

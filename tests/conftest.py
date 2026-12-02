@@ -6,6 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+os.environ["CONCILIA_AMBIENTE"] = "teste"  # nunca adotar o modo de produção do .env local
 os.environ["CONCILIA_DADOS"] = tempfile.mkdtemp(prefix="concilia-teste-")
 os.environ["CONCILIA_SEGREDO"] = "segredo-de-teste"
 os.environ["CONCILIA_CHAVE_DADOS"] = base64.b64encode(secrets.token_bytes(32)).decode()  # vale só nesta execução

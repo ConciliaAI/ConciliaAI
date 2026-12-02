@@ -6,6 +6,44 @@ A Concilia AI recebe lotes grandes de documentos digitalizados e misturados, des
 
 > Ferramenta de apoio à conferência documental. Aponta diferenças e mostra de onde elas vêm; não substitui análise jurídica, contábil ou tributária.
 
+## Segurança e privacidade — SEG.01 a SEG.04 (validação local em 02/12/2026)
+
+Esta branch implementa quatro etapas de segurança, testadas localmente antes da etapa de dados:
+
+| Etapa | O que foi implementado | Situação |
+|---|---|---|
+| **SEG.01 — Credenciais** | Contas demonstrativas impedidas em produção e validação de credenciais | Implementada e testes aprovados |
+| **SEG.02 — RBAC e isolamento** | Matriz de operações por perfil; separação por empresa; políticas por usuário e seleção individual dos workspaces; bloqueio por ID e filtro de listas e contagens | Implementada e testes aprovados |
+| **SEG.03 — Sessões** | Cookies HttpOnly/Secure em produção, proteção por origem contra CSRF, rotação após 10h, validade deslizante de 12h e limite absoluto de 24h, revogação por sessão e global | Implementada e testes aprovados |
+| **SEG.04 — Convites e privilégios** | Link de convite de uso único por 24h, token persistido apenas como hash, ativação com senha definida pelo destinatário, revogação, mudança de perfil confirmada por senha administrativa, encerramento das sessões anteriores, limitação de tentativas e auditoria | Implementada e testes aprovados |
+
+**Resultado informado na validação local:** 457 testes Python aprovados, um ignorado e um aviso de depreciação de `fitz`; 6 testes JavaScript aprovados e build Vite concluído. Esses resultados **não substituem** homologação com usuários reais, revisão independente, configuração HTTPS/CSRF e testes em banco PostgreSQL no ambiente de implantação.
+
+As alterações permanecem na branch `feature/seguranca-e-engenharia-de-dados`, **sem merge na `develop`**. A gestão por convite em produção não envia e-mail automaticamente; o administrador deve compartilhar o link. A documentação de implementação e validação está em [docs/PLANO_SEGURANCA_DADOS.md](docs/PLANO_SEGURANCA_DADOS.md).
+
+## Engenharia de Dados — DADOS.01 a DADOS.03 (primeira implementação)
+
+Implementadas em conjunto nesta branch. **Validação automatizada local aprovada em 02/12/2026**, conforme resultados enviados pelo desenvolvedor: 39 testes direcionados aprovados, 465 testes Python aprovados (1 ignorado, 1 aviso de depreciação de `fitz`), 6 testes JavaScript aprovados e build de produção Vite concluído sem erros. Ainda pendentes: revisão por outro integrante da equipe, homologação de cenários reais, verificação das migrações em PostgreSQL e merge autorizado para `develop`.
+
+| Etapa | Implementação | Compatibilidade e limite atual |
+|---|---|---|
+| **DADOS.01 — Integridade/rastreabilidade** | Arquivos originais de novos envios recebem manifesto append-only (SHA-256, tamanho, workspace, envio e caminho portátil). Na leitura, um original com manifesto divergente é rejeitado. | Arquivos antigos continuam legíveis, sem hash retroativo; migrá-los exige procedimento e backup próprios. Arquivos derivados, como miniaturas, não recebem manifesto de original. |
+| **DADOS.02 — Modelo fiscal canônico** | Nova representação `v1.0` para NFS-e, NF-e 55, NFC-e 65, CT-e 57, contratos e aditivos, com campos comuns, proveniência disponível, valores textuais e hash de origem quando conhecido. Persistida em `registros_canonicos`. | Somente novos registros entram automaticamente; parsers, tabelas originais e APIs existentes permanecem. A proveniência ainda depende do nível de detalhe fornecido por cada parser. |
+| **DADOS.03 — Decimal** | Conciliação usa `Decimal`, arredondamento `ROUND_HALF_UP` por centavo, e novos registros monetários ganham colunas textuais `*_decimal`. | As colunas legadas `REAL` e os retornos JSON numéricos continuam por compatibilidade. Não houve conversão em massa de dados históricos; precisão anterior não pode ser reconstruída sem a fonte. |
+
+**Reproduzir os testes aprovados (Windows, raiz do projeto):**
+```bat
+git pull --ff-only origin feature/seguranca-e-engenharia-de-dados
+.\\.venv\\Scripts\\python.exe -m pytest -q tests/test_dados_01_02_03.py tests/test_conciliacao.py tests/test_parsers_fiscais.py tests/test_arquivos.py
+.\\.venv\\Scripts\\python.exe -m pytest -q tests
+cd frontend
+npm test
+npm run build
+cd ..
+```
+
+**Importante:** validar em base de testes antes de utilizar dados reais. O manifesto é imutável no banco, mas não equivale a armazenamento WORM nem a assinatura digital com carimbo de tempo externo. As tabelas aditivas preservam os dados legados; recomenda-se backup, verificação de migração PostgreSQL e homologação do fluxo completo. Mais detalhes em [docs/PLANO_SEGURANCA_DADOS.md](docs/PLANO_SEGURANCA_DADOS.md).
+
 ## O problema
 
 Grandes empresas contratam dezenas de micro e pequenas empresas. Cada uma manda contratos, aditivos e notas fiscais, muitas vezes digitalizados, fora de ordem e num arquivo só. Alguém precisa separar, ler e conferir se o que foi cobrado bate com o que foi contratado. Desde 01/11/2026 (Resolução CGSN nº 191/2026, premissa da proposta), MEI e empresas do Simples emitem NFS-e só pelo Emissor Nacional: o XML padronizado facilita a conferência automática.
@@ -49,9 +87,11 @@ Para mexer nas telas com recarga automática, ou testar o scanner no celular (a 
 | Relatórios | Notas conferidas no mês (gráfico por situação), divergências por regra e as planilhas para baixar em CSV |
 | XML fiscais | NF-e, NFC-e e CT-e importados: filtro por modelo e detalhes com emitente, destinatário, itens, tributos e validação |
 | Scanner | "Escanear agora" no dashboard abre a câmera (traseira ou frontal), mostra a prévia e envia a foto para a leitura |
-| Configurações | Abas: geral (IA, limite de confiança, tolerância e regras), dados protegidos, tipos de documento, usuários da empresa, integração com ERP e acerto da IA |
+| Configurações | Abas: geral (IA, limite de confiança, tolerância e regras), dados protegidos, tipos de documento, usuários e convites de 24h com privilégios por perfil/workspace, integração com ERP e acerto da IA |
 | Ajuda | O caminho de um documento, o que a Concilia faz e perguntas frequentes |
 | Criar conta e workspaces | Cadastro da empresa no login; seletor de cliente na barra do topo e "Novo workspace" |
+
+**SEG.04 — Gestão segura de usuários:** em produção, um administrador abre **Configurações → Usuários → Convidar pessoa**, escolhe `operador` ou `revisor` e os workspaces permitidos, gera um link de uso único válido por 24 horas e o compartilha por canal confiável. O convidado define uma senha própria de no mínimo 12 caracteres. Mudanças posteriores de perfil exigem a senha do administrador, encerram as sessões antigas do usuário e são auditadas. O cadastro direto de novos usuários com senha escolhida pelo administrador está disponível apenas para desenvolvimento/testes, não em produção.
 
 Todas as telas estão no front novo; a pasta `web/` guarda a versão anterior, usada só quando o computador não tem Node. A interface escala junto com a largura e a altura da janela, mantendo as proporções do Figma (1440 px). Listas longas (fila de revisão, tabela de documentos) rolam por dentro e a tabela mostra 100 documentos por vez, pensando no limite de 100 mil documentos por conta.
 
