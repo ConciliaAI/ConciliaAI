@@ -121,7 +121,12 @@ def ler(caminho) -> bytes | None:
         return None
     with _trava_arquivo(arq):
         conteudo = arq.read_bytes()
-    return cofre.decifrar(conteudo, _contexto(arq)) if cofre.cifrado(conteudo) else conteudo
+    aberto = cofre.decifrar(conteudo, _contexto(arq)) if cofre.cifrado(conteudo) else conteudo
+    # Apenas originais com manifesto são verificados; arquivos legados não
+    # ganham hash retroativo sem uma migração auditável.
+    from .services import integridade_service
+    integridade_service.conferir(str(arq), aberto)
+    return aberto
 
 
 # ------------------------------------------------------------------ HTTP do Storage
