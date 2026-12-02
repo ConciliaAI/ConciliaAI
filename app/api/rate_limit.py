@@ -6,6 +6,7 @@ X-Forwarded-For não são confiáveis sem uma configuração explícita de proxy
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 import os
 import time
@@ -13,7 +14,7 @@ import threading
 
 from fastapi import Request
 
-from .. import db
+from .. import auth, db
 
 log = logging.getLogger("concilia.rate_limit")
 
@@ -42,9 +43,8 @@ def _grupo(caminho: str) -> str:
 def _chave(request: Request, grupo: str, inicio: int) -> str:
     # Não persistir IP em claro. CONCILIA_SEGREDO deve ser estável entre instâncias.
     ip = request.client.host if request.client else "desconhecido"
-    segredo = os.environ.get("CONCILIA_SEGREDO", "").strip()
-    material = f"{segredo}:{ip}".encode("utf-8")
-    identificador = hashlib.sha256(material).hexdigest()
+    material = ip.encode("utf-8")
+    identificador = hmac.new(auth._segredo(), material, hashlib.sha256).hexdigest()
     return f"{grupo}:{identificador}:{inicio}"
 
 
