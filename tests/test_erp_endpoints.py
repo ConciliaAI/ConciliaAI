@@ -736,3 +736,108 @@ def test_reserva_processando_permanece_bloqueada_em_nova_sessao(client):
             files={"arquivos": ("reinicio.pdf", b"conteudo", "application/pdf")},
         )
         assert resposta.status_code == 409
+
+
+def test_reserva_legada_sem_lease_vira_indeterminada_e_nao_e_reexecutada(client, monkeypatch):
+    """Reservas antigas sem lease não podem ser assumidas por uma execução nova."""
+    token = _integracao(client, permissoes=["documents:write"])
+    headers = _headers(token)
+    integracao_id = db.q(
+        "SELECT id FROM integracoes WHERE token_hash=?",
+        (hash_token(token),), um=True,
+    )["id"]
+    nome, conteudo = "legado.pdf", b"conteudo legado"
+    digest = hashlib.sha256()
+    digest.update(len(nome.encode("utf-8")).to_bytes(8, "big"))
+    digest.update(nome.encode("utf-8"))
+    digest.update(len(conteudo).to_bytes(8, "big"))
+    digest.update(conteudo)
+    db.x(
+        """INSERT INTO integracao_requisicoes
+           (integracao_id, chave, fingerprint, tentativa_id, status, criada_em, atualizada_em)
+           VALUES(?,?,?,'tentativa-antiga','processando',?,?)""",
+        (integracao_id, headers["Idempotency-Key"], digest.hexdigest(),
+         db.agora(), db.agora()),
+    )
+    chamadas = {"total": 0}
+    monkeypatch.setattr(
+        "app.integrations.erp.pipeline.criar_envio",
+        lambda *args, **kwargs: chamadas.update(total=chamadas["total"] + 1),
+    )
+    resposta = client.post(
+        "/api/erp/v1/documents", headers=headers,
+        files={"arquivos": (nome, conteudo, "application/pdf")},
+    )
+    assert resposta.status_code == 409
+    assert chamadas["total"] == 0
+    reserva = db.q(
+        """SELECT status, tentativa_id, lease_expires_at FROM integracao_requisicoes
+           WHERE integracao_id=? AND chave=?""",
+        (integracao_id, headers["Idempotency-Key"]), um=True,
+    )
+    assert reserva == {
+        "status": "indeterminado",
+        "tentativa_id": None,
+        "lease_expires_at": None,
+    }
+
+
+def test_lease_expirada_sem_envio_pode_ser_assumida_com_novo_fencing(client, monkeypatch):
+    """Lease vencida sem envio permite takeover; callback antigo perde a posse."""
+    import time
+
+    token = _integracao(client, permissoes=["documents:write"])
+    headers = _headers(token)
+    integracao_id = db.q(
+        "SELECT id FROM integracoes WHERE token_hash=?",
+        (hash_token(token),), um=True,
+    )["id"]
+    nome, conteudo = "retomada.pdf", b"conteudo retomavel"
+    digest = hashlib.sha256()
+    digest.update(len(nome.encode("utf-8")).to_bytes(8, "big"))
+    digest.update(nome.encode("utf-8"))
+    digest.update(len(conteudo).to_bytes(8, "big"))
+    digest.update(conteudo)
+    db.x(
+        """INSERT INTO integracao_requisicoes
+           (integracao_id, chave, fingerprint, tentativa_id, lease_expires_at,
+            heartbeat_em, status, criada_em, atualizada_em)
+           VALUES(?,?,?,?,?,?,'processando',?,?)""",
+        (integracao_id, headers["Idempotency-Key"], digest.hexdigest(),
+         "tentativa-vencida", time.time() - 5, time.time() - 95,
+         db.agora(), db.agora()),
+    )
+    callback_antigo = []
+    def pipeline_simulado(*args, **kwargs):
+        callback_antigo.append(kwargs["ao_criar_envio"])
+        def criar(conn):
+            cur = conn.execute(
+                "INSERT INTO envios(ws, nome, origem, criado_em, status) VALUES(?,?,?,?,?)",
+                ("horizonte", nome, "ERP", db.agora(), "recebendo"),
+            )
+            kwargs["ao_criar_envio"](conn, cur.lastrowid)
+            return cur.lastrowid
+        envio_id = db.transacao(criar)
+        return {
+            "envio_id": envio_id, "status": "fila", "documentos_aceitos": 1,
+            "documentos_xml": 0, "arquivos_com_paginas": 1,
+            "paginas_enfileiradas": 1, "arquivos_duplicados": 0,
+            "somente_duplicados": False,
+        }
+    monkeypatch.setattr("app.integrations.erp.pipeline.criar_envio", pipeline_simulado)
+    resposta = client.post(
+        "/api/erp/v1/documents", headers=headers,
+        files={"arquivos": (nome, conteudo, "application/pdf")},
+    )
+    assert resposta.status_code == 202, resposta.text
+    atual = db.q(
+        """SELECT tentativa_id, lease_expires_at, envio_id, status
+           FROM integracao_requisicoes WHERE integracao_id=? AND chave=?""",
+        (integracao_id, headers["Idempotency-Key"]), um=True,
+    )
+    assert atual["tentativa_id"] != "tentativa-vencida"
+    assert atual["lease_expires_at"] > time.time()
+    assert atual["envio_id"] == resposta.json()["envio_id"]
+    assert atual["status"] == "concluido"
+    with pytest.raises(RuntimeError):
+        db.transacao(lambda conn: callback_antigo[0](conn, 999999))
