@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from ... import auth
+from ... import auth, config
 from ...services import auth_service
 from ..dependencies import exigir_perfil
 from ..schemas.auth import (
@@ -21,7 +21,7 @@ router = APIRouter(tags=["Autenticação e Contas"])
 def login(corpo: LoginRequest):
     token, u = auth_service.login(corpo.usuario, corpo.senha)
     r = JSONResponse(u)
-    r.set_cookie(auth.COOKIE, token, max_age=auth.DURACAO, httponly=True, samesite="lax")
+    r.set_cookie(auth.COOKIE, token, max_age=auth.DURACAO, httponly=True, secure=config.PRODUCAO, samesite="lax")
     return r
 
 
@@ -30,7 +30,7 @@ def criar_conta(corpo: CriarContaRequest):
     """Cadastro de uma empresa nova: cria a conta e o primeiro usuário (administrador) e já entra."""
     token, payload = auth_service.criar_conta(corpo.model_dump(exclude_unset=True))
     r = JSONResponse(payload)
-    r.set_cookie(auth.COOKIE, token, max_age=auth.DURACAO, httponly=True, samesite="lax")
+    r.set_cookie(auth.COOKIE, token, max_age=auth.DURACAO, httponly=True, secure=config.PRODUCAO, samesite="lax")
     return r
 
 
